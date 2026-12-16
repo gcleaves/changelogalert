@@ -18,6 +18,7 @@ import { continuePage } from "../views/pages.js";
 import * as views from "../views/platform.js";
 import type { SafeHtml } from "../views/html.js";
 import type { Outbox } from "../email/mailer.js";
+import type { Extensions } from "../extensions.js";
 import { linkEmail } from "../email/messages.js";
 
 /**
@@ -43,6 +44,8 @@ interface Deps {
   defaultSlug: string | null;
   /** Email for invite and reset links (disabled without SMTP settings). */
   outbox: Outbox;
+  /** From the extensions: an extra column, tenant section and pages. */
+  extension?: Extensions["platform"];
 }
 
 /** Operator sessions: an hour idle, eight hours at most. */
@@ -222,7 +225,7 @@ export function platformRoutes(d: Deps): Router {
   };
 
   r.get("/", (req, res) => {
-    render(req, res, "Tenants", views.tenantsPage({ tenants: d.tenants.listWithCounts(), csrf: csrf(res), defaultSlug: d.defaultSlug, serverKeycloak, publicUrl: d.publicUrl, email: d.outbox.enabled }));
+    render(req, res, "Tenants", views.tenantsPage({ tenants: d.tenants.listWithCounts(), csrf: csrf(res), defaultSlug: d.defaultSlug, serverKeycloak, publicUrl: d.publicUrl, email: d.outbox.enabled, column: d.extension?.column }));
   });
 
   const loadTenant = (req: Request, res: Response): Tenant | undefined => {
@@ -236,7 +239,8 @@ export function platformRoutes(d: Deps): Router {
     const repos = tenantRepos(d.db, t);
     render(req, res, t.name, views.tenantPage({
       tenant: t, admins: repos.admins.list(), projects: repos.projects.list().length, csrf: csrf(res), isDefault: isDefault(t), serverKeycloak,
-      publicUrl: d.publicUrl, events: audit.list({ tenantId: t.id, limit: 15 }), email: d.outbox.enabled, ...o,
+      publicUrl: d.publicUrl, events: audit.list({ tenantId: t.id, limit: 15 }), email: d.outbox.enabled,
+      section: d.extension?.tenantSection?.(t, csrf(res)), ...o,
     }), o.status);
   };
 
@@ -257,7 +261,7 @@ export function platformRoutes(d: Deps): Router {
     const email = EmailSchema.safeParse(values.email);
     if (!email.success) errors.push("Enter the first admin's email.");
     if (errors.length || !email.success) {
-      return render(req, res, "Tenants", views.tenantsPage({ tenants: d.tenants.listWithCounts(), csrf: csrf(res), defaultSlug: d.defaultSlug, serverKeycloak, publicUrl: d.publicUrl, email: d.outbox.enabled, errors, values }), 400);
+      return render(req, res, "Tenants", views.tenantsPage({ tenants: d.tenants.listWithCounts(), csrf: csrf(res), defaultSlug: d.defaultSlug, serverKeycloak, publicUrl: d.publicUrl, email: d.outbox.enabled, column: d.extension?.column, errors, values }), 400);
     }
     const { tenant, token } = transaction(d.db, () => {
       const t = d.tenants.byId(d.tenants.create(values.slug, name))!;
@@ -373,6 +377,12 @@ export function platformRoutes(d: Deps): Router {
     const tenant = tenantId === undefined ? undefined : d.tenants.byId(tenantId);
     const platformOnly = req.query.platform === "1";
     render(req, res, "Audit log", views.platformAuditPage({ events: audit.list({ tenantId: tenant?.id, platformOnly, limit: 300 }), tenant, platformOnly }));
+  });
+
+  d.extension?.routes?.(r, {
+    render, csrf,
+    audit: (req, res, tenant, action, detail = {}) => record(req, res, action, detail, tenant),
+    recent,
   });
 
   r.use((req, res) => render(req, res, "Not found", views.platformLoginPage({ available, error: "Not found." }), 404));

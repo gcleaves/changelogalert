@@ -78,20 +78,24 @@ export function tenantsPage(o: {
   errors?: string[]; values?: { name?: string; slug?: string; email?: string };
   /** The server can send email. */
   email: boolean;
+  /** From the extensions. */
+  column?: { label: string; cell(tenant: Tenant): SafeHtml | string };
 }): SafeHtml {
   const v = o.values ?? {};
+  const col = o.column;
   return html`
 <div class="page-head"><h1>Tenants</h1></div>
 ${errorList(o.errors)}
 <div class="grid-2">
   <table class="table">
-    <thead><tr><th>Tenant</th><th>Status</th><th>Sign-in</th><th class="num">Admins</th><th class="num">Projects</th><th>Created</th></tr></thead>
+    <thead><tr><th>Tenant</th><th>Status</th><th>Sign-in</th><th class="num">Admins</th><th class="num">Projects</th>${col ? html`<th>${col.label}</th>` : ""}<th>Created</th></tr></thead>
     <tbody>${o.tenants.map((t) => html`<tr>
       <td><a href="/platform/tenants/${String(t.id)}">${t.name}</a><br><span class="muted mono small">/${t.slug}</span>${t.slug === o.defaultSlug ? html` <span class="muted small">(default)</span>` : ""}</td>
       <td>${t.disabled_at === null ? html`<span class="badge live">Active</span>` : html`<span class="badge draft">Disabled</span>`}</td>
       <td>${signInLabel(t, t.slug === o.defaultSlug, o.serverKeycloak)}</td>
       <td class="num">${String(t.admins)}</td>
       <td class="num">${String(t.projects)}</td>
+      ${col ? html`<td>${col.cell(t)}</td>` : ""}
       <td>${isoTime(t.created_at)}</td>
     </tr>`)}</tbody>
   </table>
@@ -130,6 +134,8 @@ export function tenantPage(o: {
   events: PlatformAuditEvent[]; link?: ShownLink; errors?: string[]; values?: { name?: string; slug?: string };
   /** The server can send email. */
   email: boolean;
+  /** From the extensions: a section after the details. */
+  section?: SafeHtml;
 }): SafeHtml {
   const t = o.tenant;
   const id = String(t.id);
@@ -149,6 +155,7 @@ ${errorList(o.errors)}
     <dt>Created</dt><dd>${isoTime(t.created_at)}</dd>
   </dl>
 </section>
+${o.section ?? ""}
 
 <section class="card stack">
   <h2>Admins</h2>

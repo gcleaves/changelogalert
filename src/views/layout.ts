@@ -65,6 +65,8 @@ export interface LayoutOptions {
   whatsNew?: WhatsNew;
   /** Extra links in the top bar (extensions.ts), as paths inside the tenant. */
   nav?: { label: string; path: string }[];
+  /** From the extensions: a notice at the top of the page, such as a usage warning. */
+  notice?: string;
   narrow?: boolean;
   /**
    * The URL holds a secret (an invite link): send no Referer to other sites.
@@ -110,6 +112,7 @@ ${o.admin
 </header>`
   : ""}
 <main class="${o.narrow ? "narrow" : ""}">
+${o.notice ? html`<div class="notice" role="status">${o.notice}</div>` : ""}
 ${flash ? html`<div class="flash" role="status">${flash}</div>` : ""}
 ${o.body}
 </main>

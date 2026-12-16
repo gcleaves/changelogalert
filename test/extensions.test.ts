@@ -265,3 +265,13 @@ test("loadExtensions: none without the folder; the factory gets the database and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("dashboard notice: shown to signed-in admins on every page, escaped; not on the sign-in page", async () => {
+  const t = testApp({}, { extensions: { dashboard: { notice: (tenant) => `${tenant.name}: 85% of this month's <users>.` } } });
+  assert.doesNotMatch((await request(t.app).get("/org/login")).text, /class="notice"/);
+  const { agent } = await loggedIn(t);
+  for (const path of ["/org/projects", "/org/admins"]) {
+    const page = await agent.get(path);
+    assert.match(page.text, /<div class="notice" role="status">[^<]*85% of this month&#39;s &lt;users&gt;\.<\/div>/, path);
+  }
+});

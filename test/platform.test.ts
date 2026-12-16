@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import request from "supertest";
 import { startFakeKeycloak, type FakeUser } from "./fake-keycloak.js";
 import { fakeMailer, formCsrfFrom, linkIn, loggedIn, ORIGIN, testApp } from "./helpers.js";
+import { html } from "../src/views/html.js";
 
 let kc: Awaited<ReturnType<typeof startFakeKeycloak>>;
 before(async () => { kc = await startFakeKeycloak(); });
@@ -302,4 +303,44 @@ test("platform: the first admin's invite by email; break-glass links only when a
   const emailed = await post(agent, `/platform/tenants/${gamma.id}/break-glass`, csrf2, { admin: String(firstId), send_email: "1" });
   assert.match(emailed.text, /link emailed to first@gamma.test/);
   assert.equal(mail.sent.length, 2);
+});
+
+test("platform: extensions add a column, a tenant section and pages, behind the operator's sign-in and CSRF", async () => {
+  const t = app({}, {
+    extensions: {
+      platform: {
+        column: { label: "Plan", cell: (tenant) => (tenant.slug === "beta" ? "Team" : "Free <b>") },
+        tenantSection: (tenant, csrf) => html`<section class="card" id="plan"><h2>Plan of ${tenant.name}</h2>
+          <form method="post" action="/platform/tenants/${String(tenant.id)}/plan"><input type="hidden" name="_csrf" value="${csrf}"><button>Set</button></form></section>`,
+        routes: (r, h) => {
+          r.post("/tenants/:id/plan", h.recent, (req, res) => {
+            const tenant = t.tenants.byId(Number(req.params.id))!;
+            h.audit(req, res, tenant, "plan.changed", { plan: req.body.plan });
+            res.redirect(303, `/platform/tenants/${tenant.id}`);
+          });
+          r.get("/usage", (req, res) => h.render(req, res, "Usage", html`<h1>Usage</h1><p>${h.csrf(res).length > 10 ? "has csrf" : "no csrf"}</p>`));
+        },
+      },
+    },
+  });
+  // Not signed in: the extension's pages are behind the console's sign-in.
+  assert.doesNotMatch((await request(t.app).get("/platform/usage")).text, /<h1>Usage/);
+  assert.equal((await request(t.app).post("/platform/tenants/1/plan").type("form").set("Origin", ORIGIN).send({ plan: "team" })).status, 403);
+
+  const { agent, home, csrf } = await operator(t);
+  assert.match(home.text, /<th>Plan<\/th>/);
+  assert.match(home.text, /<td>Team<\/td>/);
+  assert.match(home.text, /Free &lt;b&gt;/); // a plain string cell is escaped
+
+  const beta = t.tenants.bySlug("beta")!;
+  const page = await agent.get(`/platform/tenants/${beta.id}`);
+  assert.match(page.text, /<h2>Plan of Beta Inc<\/h2>/);
+  assert.match(page.text, new RegExp(`name="_csrf" value="${csrf}"`));
+
+  assert.match((await agent.get("/platform/usage")).text, /has csrf/);
+  assert.equal((await agent.post(`/platform/tenants/${beta.id}/plan`).type("form").set("Origin", ORIGIN).send({ plan: "team" })).status, 403); // no CSRF token
+  const set = await post(agent, `/platform/tenants/${beta.id}/plan`, csrf, { plan: "team" });
+  assert.equal(set.status, 303);
+  const log = await agent.get(`/platform/audit?tenant=${beta.id}`);
+  assert.match(log.text, /plan\.changed/);
 });

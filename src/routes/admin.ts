@@ -134,6 +134,7 @@ export function adminRoutes(d: Deps): Router {
       layout({
         title, csrf: auth.csrfToken(req, res), flash, flashCounts: { n: count(req.query.n), skip: count(req.query.skip) }, body, scripts: opts.scripts, narrow: opts.narrow, privateUrl: opts.privateUrl,
         nav: res.locals.admin ? d.dashboard?.nav?.(R(res).tenant) : undefined,
+        notice: res.locals.admin ? d.dashboard?.notice?.(R(res).tenant) : undefined,
         // A page holding someone's invite link doesn't show whoever else is signed in on this browser.
         admin: opts.privateUrl ? undefined : res.locals.admin, whatsNew: opts.privateUrl ? undefined : whatsNew(res.locals.admin),
       }),
