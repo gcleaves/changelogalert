@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
+import { safeFooterLinks, type FooterLink } from "../extensions.js";
 import type { FeedRepo } from "../repo/entries.js";
 import type { TenantRepos } from "../repo/index.js";
 import type { Tenant } from "../repo/tenants.js";
@@ -8,7 +9,13 @@ import { publicEntryPage, publicListPage, rssFeed, type PageSource } from "../vi
 const PER_PAGE = 20;
 const RSS_ITEMS = 50;
 
-interface Deps { feed: FeedRepo; publicUrl: string; prefix: (t: Tenant) => string }
+interface Deps {
+  feed: FeedRepo;
+  publicUrl: string;
+  prefix: (t: Tenant) => string;
+  /** Footer links from the extensions, such as "Report abuse". */
+  footerLinks?: (tenant: Tenant, pageUrl: string) => FooterLink[];
+}
 
 /**
  * A project's or collection's public changelog, when its settings turn it on:
@@ -16,8 +23,9 @@ interface Deps { feed: FeedRepo; publicUrl: string; prefix: (t: Tenant) => strin
  * everyone: those with an audience are never public. Read-only, no
  * cookies and no scripts. Mounted before the dashboard's routes.
  */
-export function publicPageRoutes({ feed, publicUrl, prefix }: Deps): Router {
+export function publicPageRoutes({ feed, publicUrl, prefix, footerLinks }: Deps): Router {
   const r = Router();
+  const footer = (res: Response, pageUrl: string) => safeFooterLinks(footerLinks?.((res.locals.repos as TenantRepos).tenant, pageUrl));
 
   /** A project's page, or a collection's (with each update's project shown); slugs don't overlap. */
   const load = (req: Request, res: Response): { p: PageSource; ids: number | number[]; base: string } | undefined => {
@@ -64,7 +72,7 @@ export function publicPageRoutes({ feed, publicUrl, prefix }: Deps): Router {
     if (page > pages) return void res.redirect(302, found.base);
     const nonce = randomBytes(16).toString("base64");
     headers(res, nonce);
-    res.type("html").send(publicListPage({ project: found.p, base: found.base, nonce, entries, page, pages }));
+    res.type("html").send(publicListPage({ project: found.p, base: found.base, nonce, entries, page, pages, footer: footer(res, found.base) }));
   });
 
   r.get("/changelog/:slug/:id", (req, res) => {
@@ -75,7 +83,7 @@ export function publicPageRoutes({ feed, publicUrl, prefix }: Deps): Router {
     if (!entry) return void res.status(404).type("text/plain").send("Not found.");
     const nonce = randomBytes(16).toString("base64");
     headers(res, nonce);
-    res.type("html").send(publicEntryPage({ project: found.p, base: found.base, nonce, entry }));
+    res.type("html").send(publicEntryPage({ project: found.p, base: found.base, nonce, entry, footer: footer(res, `${found.base}/${entry.id}`) }));
   });
 
   return r;

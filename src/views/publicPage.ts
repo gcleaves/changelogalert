@@ -1,3 +1,4 @@
+import type { FooterLink } from "../extensions.js";
 import { escapeHtml, html, trustedHtml, type SafeHtml } from "./html.js";
 import type { Project } from "../repo/projects.js";
 import type { PublicEntry } from "../repo/entries.js";
@@ -49,7 +50,9 @@ h2 a:hover{text-decoration:underline}
 .cta{display:inline-block;margin-top:8px;padding:8px 14px;border-radius:8px;background:var(--accent);color:#fff;font-weight:600;font-size:14px;text-decoration:none}
 nav.pages{display:flex;justify-content:space-between;margin-top:32px;font-size:15px}
 .back{display:inline-block;margin-bottom:24px;font-size:14px}
-.empty{color:color-mix(in srgb,var(--text) 60%,transparent)}`;
+.empty{color:color-mix(in srgb,var(--text) 60%,transparent)}
+footer.site{margin-top:48px;padding-top:16px;border-top:1px solid color-mix(in srgb,var(--text) 12%,transparent);font-size:13px;display:flex;gap:16px}
+footer.site a{color:color-mix(in srgb,var(--text) 60%,transparent)}`;
 }
 
 const dateText = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
@@ -74,7 +77,11 @@ function articleEl(p: PageSource, base: string, e: PublicEntry, full: boolean): 
 </article>`;
 }
 
-function shell(o: { p: PageSource; nonce: string; title: string; description: string; canonical: string; rss: string; body: SafeHtml; ogType: string }): string {
+function footer(links: FooterLink[] | undefined): SafeHtml | string {
+  return links?.length ? html`<footer class="site">${links.map((l) => html`<a href="${l.href}" rel="noopener nofollow">${l.label}</a>`)}</footer>` : "";
+}
+
+function shell(o: { p: PageSource; nonce: string; title: string; description: string; canonical: string; rss: string; body: SafeHtml; ogType: string; footer?: FooterLink[] }): string {
   return `<!DOCTYPE html>${html`<html lang="en">
 <head>
 <meta charset="utf-8">
@@ -89,11 +96,11 @@ function shell(o: { p: PageSource; nonce: string; title: string; description: st
 <meta property="og:url" content="${o.canonical}">
 <style nonce="${o.nonce}">${trustedHtml(css(o.p))}</style>
 </head>
-<body><main>${o.body}</main></body>
+<body><main>${o.body}${footer(o.footer)}</main></body>
 </html>`}`;
 }
 
-export function publicListPage(o: { project: PageSource; base: string; nonce: string; entries: PublicEntry[]; page: number; pages: number }): string {
+export function publicListPage(o: { project: PageSource; base: string; nonce: string; entries: PublicEntry[]; page: number; pages: number; footer?: FooterLink[] }): string {
   const p = o.project;
   const title = `${p.labels.title}: ${p.name}`;
   const pageUrl = (n: number) => (n <= 1 ? o.base : `${o.base}?page=${n}`);
@@ -104,14 +111,14 @@ ${o.pages > 1 ? html`<nav class="pages" aria-label="Pages">
   <span>${o.page > 1 ? html`<a href="${pageUrl(o.page - 1)}" rel="prev">← Newer</a>` : ""}</span>
   <span>${o.page < o.pages ? html`<a href="${pageUrl(o.page + 1)}" rel="next">Older →</a>` : ""}</span>
 </nav>` : ""}`;
-  return shell({ p, nonce: o.nonce, title, description: `${p.labels.title}: the latest updates to ${p.name}.`, canonical: pageUrl(o.page), rss: `${o.base}/rss.xml`, body, ogType: "website" });
+  return shell({ p, nonce: o.nonce, title, description: `${p.labels.title}: the latest updates to ${p.name}.`, canonical: pageUrl(o.page), rss: `${o.base}/rss.xml`, body, ogType: "website", footer: o.footer });
 }
 
-export function publicEntryPage(o: { project: PageSource; base: string; nonce: string; entry: PublicEntry }): string {
+export function publicEntryPage(o: { project: PageSource; base: string; nonce: string; entry: PublicEntry; footer?: FooterLink[] }): string {
   const p = o.project;
   const e = o.entry;
   const body = html`<a class="back" href="${o.base}">← ${p.labels.allUpdates}</a>${articleEl(p, o.base, e, true)}`;
-  return shell({ p, nonce: o.nonce, title: `${e.title} · ${p.name}`, description: e.summary || e.title, canonical: `${o.base}/${e.id}`, rss: `${o.base}/rss.xml`, body, ogType: "article" });
+  return shell({ p, nonce: o.nonce, title: `${e.title} · ${p.name}`, description: e.summary || e.title, canonical: `${o.base}/${e.id}`, rss: `${o.base}/rss.xml`, body, ogType: "article", footer: o.footer });
 }
 
 /** XML text: escapeHtml covers &, <, >, quotes; RSS readers take the entity forms. Control characters are dropped. */

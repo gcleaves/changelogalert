@@ -309,6 +309,7 @@ test("platform: extensions add a column, a tenant section and pages, behind the 
   const t = app({}, {
     extensions: {
       platform: {
+        nav: [{ label: "Usage", path: "/usage" }, { label: "Bad", path: "//evil.example" }],
         column: { label: "Plan", cell: (tenant) => (tenant.slug === "beta" ? "Team" : "Free <b>") },
         tenantSection: (tenant, csrf) => html`<section class="card" id="plan"><h2>Plan of ${tenant.name}</h2>
           <form method="post" action="/platform/tenants/${String(tenant.id)}/plan"><input type="hidden" name="_csrf" value="${csrf}"><button>Set</button></form></section>`,
@@ -331,6 +332,8 @@ test("platform: extensions add a column, a tenant section and pages, behind the 
   assert.match(home.text, /<th>Plan<\/th>/);
   assert.match(home.text, /<td>Team<\/td>/);
   assert.match(home.text, /Free &lt;b&gt;/); // a plain string cell is escaped
+  assert.match(home.text, /<a href="\/platform\/usage">Usage<\/a>/);
+  assert.doesNotMatch(home.text, /evil\.example/); // nav paths stay under /platform
 
   const beta = t.tenants.bySlug("beta")!;
   const page = await agent.get(`/platform/tenants/${beta.id}`);

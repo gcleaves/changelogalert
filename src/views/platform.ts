@@ -22,7 +22,7 @@ const FLASH: Record<string, string> = {
   "server-sign-in": "The tenant signs in with the server's Keycloak again. Everyone was signed out.",
 };
 
-export function platformLayout(o: { title: string; operator?: Operator; csrf?: string; flash?: string; body: SafeHtml; narrow?: boolean }): string {
+export function platformLayout(o: { title: string; operator?: Operator; csrf?: string; flash?: string; body: SafeHtml; narrow?: boolean; nav?: { label: string; path: string }[] }): string {
   const flash = o.flash && FLASH[o.flash];
   return html`<!DOCTYPE html>
 <html lang="en">
@@ -40,6 +40,7 @@ ${o.operator ? html`<header class="topbar platform">
   <nav>
     <a href="/platform">Tenants</a>
     <a href="/platform/audit">Audit log</a>
+    ${(o.nav ?? []).map((l) => html`<a href="/platform${l.path}">${l.label}</a>`)}
     <span class="muted">${o.operator.email}</span>
     <form method="post" action="/platform/logout" class="inline">${csrfField(o.csrf ?? "")}<button type="submit" class="link">Sign out</button></form>
   </nav>
@@ -201,7 +202,7 @@ ${o.isDefault ? "" : html`<section class="card stack">
   <p class="muted">Deletes the tenant with all its projects, updates, admins, API tokens and audit log. It can't be undone; take a backup first.</p>
   <form method="post" action="/platform/tenants/${id}/delete" class="stack" data-confirm="Delete ${t.name} and everything in it?">
     ${csrfField(o.csrf)}
-    <label>Type the slug, <code>${t.slug}</code>, to confirm <input name="confirm" required autocomplete="off"></label>
+    <label><span>Type the slug, <code>${t.slug}</code>, to confirm</span> <input name="confirm" required autocomplete="off"></label>
     <button type="submit" class="danger">Delete tenant</button>
   </form>
 </section>`}
