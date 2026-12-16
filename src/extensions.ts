@@ -54,6 +54,17 @@ export interface DashboardHelpers {
   requireRecentSignIn(key: string): RequestHandler;
 }
 
+/** What operator console pages added by an extension can use. They run after the operator's sign-in and CSRF checks. */
+export interface PlatformHelpers {
+  render(req: Request, res: Response, title: string, body: SafeHtml, status?: number): void;
+  /** The operator's CSRF token, for forms (field `_csrf`). */
+  csrf(res: Response): string;
+  /** Records an event in the tenant's audit log, as the signed-in operator. */
+  audit(req: Request, res: Response, tenant: Tenant, action: string, detail?: Record<string, unknown>): void;
+  /** Asks the operator to sign in again unless they did in the last 15 minutes, like the console's own changes. */
+  recent: RequestHandler;
+}
+
 export interface Extensions {
   /** Plan limits for a tenant, by id. Called on each check, so a plan change applies at once. */
   limit?(tenantId: number, what: Limited): string | undefined;
@@ -76,6 +87,17 @@ export interface Extensions {
     routes?(r: Router, h: DashboardHelpers): void;
     /** Keys for requireRecentSignIn, and the dashboard path to return to after signing in again. */
     reauth?: Record<string, string>;
+    /** A notice at the top of every dashboard page, such as a usage warning. Plain text. */
+    notice?(tenant: Tenant): string | undefined;
+  };
+  /** The operator console (/platform). */
+  platform?: {
+    /** An extra column in the tenants list. */
+    column?: { label: string; cell(tenant: Tenant): SafeHtml | string };
+    /** An extra section on a tenant's page, after its details. */
+    tenantSection?(tenant: Tenant, csrf: string): SafeHtml;
+    /** Extra console pages under /platform, only for signed-in operators. */
+    routes?(r: Router, h: PlatformHelpers): void;
   };
 }
 

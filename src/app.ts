@@ -188,7 +188,7 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
   if (single) app.use("/platform", (_req, res) => void res.status(404).type("text/plain").send("Not found."));
   else app.use("/platform", adminHeaders(config.secureCookies, oidc ? [new URL(oidc.issuerUrl).origin] : []), platformRoutes({
     db, tenants, sessions, signIn, oidc, oidcConfig: config.oidc, publicUrl: config.publicUrl, secure: config.secureCookies,
-    selfOrigin, defaultSlug: config.defaultTenant?.slug ?? null, outbox,
+    selfOrigin, defaultSlug: config.defaultTenant?.slug ?? null, outbox, extension: ext.platform,
   }));
 
   // What the service is, for anyone; workspaces are at /<tenant>/. With a single
