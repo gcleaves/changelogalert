@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/gcleaves/changelogalert/security/advisories/new
+    about: Privately, through GitHub. Please don't open a public issue.

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Local CI gate: runs the same checks as .github/workflows/ci.yml before code
+# leaves your machine.
+#
+# Enable once:   git config core.hooksPath .githooks
+# Bypass once:   git push --no-verify
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+echo "[pre-push] typecheck + tests…"
+npm test >/dev/null
+echo "[pre-push] build…"
+npm run build >/dev/null
+echo "[pre-push] ✓ all checks passed"

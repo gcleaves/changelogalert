@@ -1,0 +1,36 @@
+# Try Changelog Alert on your own machine:
+#
+#   docker compose up --build
+#
+# The log prints a one-time setup token. Open http://localhost:4000/acme/setup,
+# paste it and create the first admin. Data is kept in the "data" volume
+# (docker compose down -v deletes it).
+#
+# This is for trying it out: plain http, on localhost only. To run it on a
+# server, behind a reverse proxy with https, Keycloak and backups, use deploy/
+# and docs/deploy.md instead.
+
+name: changelog-alert-quickstart
+
+services:
+  changelog-alert:
+    build: .
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      PUBLIC_URL: http://localhost:4000
+      # Your organization: the dashboard is at http://localhost:4000/<slug>/.
+      DEFAULT_TENANT_SLUG: acme
+      DEFAULT_TENANT_NAME: Acme
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - data:/app/data
+    restart: unless-stopped
+
+volumes:
+  data:

@@ -1,0 +1,235 @@
+import { randomBytes } from "node:crypto";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import request from "supertest";
+import type { Extensions, Limited } from "../src/extensions.js";
+import { OidcLoginError } from "../src/security/oidc.js";
+import { provisionOidcAdmin } from "../src/security/provision.js";
+import { html } from "../src/views/html.js";
+import { formCsrfFrom, loggedIn, makeEntry, makeProject, ORIGIN, testApp, type TestApp } from "./helpers.js";
+
+const APP = "https://app.example.com";
+const ANON = "anonANONanonANON1234";
+const REASON = "Your plan doesn't include that. Upgrade on the Billing page.";
+
+/** Extensions that refuse every limited action, and record widget feed requests. */
+function planned(o: { branding?: string } = {}) {
+  const feeds: [number, string | null][] = [];
+  const ext: Extensions = {
+    limit: () => REASON,
+    widgetBranding: () => ({ url: o.branding ?? "https://changelogalert.com/?ref=widget" }),
+    onWidgetFeed: (tenantId, userKey) => { feeds.push([tenantId, userKey]); },
+    landing: (_req, res) => void res.type("text").send("pricing page"),
+    routes: (app) => { app.get("/signup", (_req, res) => void res.type("text").send("sign up here")); },
+    dashboard: {
+      nav: () => [{ label: "Billing", path: "/billing" }],
+      reauth: { billing: "/billing", evil: "//evil.example" },
+      routes: (r, h) => {
+        r.get("/billing", (req, res) => h.render(req, res, "Billing", html`<h1>Billing for ${h.repos(res).tenant.name}</h1><p>${h.admin(res).email}</p>`));
+        r.post("/billing/portal", h.requireRecentSignIn("billing"), (req, res) => { h.audit(req, res, "billing.portal"); res.redirect(303, "https://billing.example/portal"); });
+      },
+    },
+  };
+  return { ext, feeds };
+}
+
+const feed = (t: TestApp, key: string) => request(t.app).post(`/api/v1/widget/${key}/feed`).set("Origin", APP).send({ anonymousId: ANON });
+
+test("extensions: without any, nothing is limited and the widget has no Powered by", async () => {
+  const t = testApp();
+  const p = makeProject(t);
+  t.repos.projects.update(p.id, { ...p, customCss: ".cla-title { color: red; }" });
+  const res = await feed(t, p.publicKey);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.poweredBy, undefined);
+  assert.match(res.body.customCss, /color: red/);
+  assert.equal((await request(t.app).get("/signup")).status, 404);
+});
+
+test("extensions: the plan refuses creating projects, collections and admins in the dashboard", async () => {
+  const { ext } = planned();
+  const t = testApp({}, { extensions: ext });
+  const { agent, csrf } = await loggedIn(t);
+  const before = t.repos.projects.list().length;
+  const post = (path: string, body: object) => agent.post(path).type("form").set("Origin", ORIGIN).send({ _csrf: csrf, ...body });
+
+  let res = await post("/org/projects", { name: "Second", slug: "second" });
+  assert.equal(res.status, 400);
+  assert.match(res.text, /Upgrade on the Billing page/);
+  assert.equal(t.repos.projects.list().length, before);
+
+  res = await post("/org/collections", { name: "All", slug: "all" });
+  assert.equal(res.status, 400);
+  assert.match(res.text, /Upgrade on the Billing page/);
+  assert.equal(t.repos.collections.list().length, 0);
+
+  res = await post("/org/admins", { email: "new@example.com" });
+  assert.equal(res.status, 400);
+  assert.match(res.text, /Upgrade on the Billing page/);
+  assert.equal(t.repos.admins.byEmail("new@example.com"), undefined);
+});
+
+test("extensions: new custom CSS and audiences are refused, ones already saved can stay", async () => {
+  const { ext } = planned();
+  const t = testApp({}, { extensions: ext });
+  const { agent, csrf } = await loggedIn(t);
+  const p = makeProject(t);
+  const settings = (customCss: string) => agent.post(`/org/projects/${p.id}/settings`).type("form").set("Origin", ORIGIN).send({
+    _csrf: csrf, name: "Acme", slug: p.slug, allowedOrigins: APP, customCss,
+  });
+  let res = await settings(".cla-title { color: red; }");
+  assert.equal(res.status, 400);
+  assert.match(res.text, /Custom CSS: Your plan doesn&#39;t include that|Custom CSS: Your plan doesn't include that/);
+  assert.equal(t.repos.projects.byId(p.id)!.customCss, "");
+  // Saved before the plan changed: saving the page again keeps it, and it can be removed.
+  t.repos.projects.update(p.id, { ...t.repos.projects.byId(p.id)!, customCss: ".cla-title { color: red; }" });
+  assert.equal((await settings(".cla-title { color: red; }")).status, 303);
+  assert.equal((await settings("")).status, 303);
+
+  const entry = (body: object, id = "") => agent.post(`/org/projects/${p.id}/entries${id}`).type("form").set("Origin", ORIGIN)
+    .send({ _csrf: csrf, title: "For pro users", summary: "", body_md: "", category: "new", action: "publish", ...body });
+  res = await entry({ audience: "plan is pro" });
+  assert.equal(res.status, 400);
+  assert.match(res.text, /Upgrade on the Billing page/);
+  assert.equal((await entry({ audience: "" })).status, 303);
+
+  // An update that already has an audience can still be edited, keeping it, but not given another.
+  const id = makeEntry(t, p.id, { title: "Old" });
+  t.repos.entries.update(p.id, id, { ...t.repos.entries.byId(p.id, id)!, audience: { match: "all", rules: [{ attr: "plan", op: "is", value: "pro" }] } });
+  assert.equal((await entry({ title: "Old, edited", audience: "plan is pro" }, `/${id}`)).status, 303);
+  assert.equal(t.repos.entries.byId(p.id, id)!.title, "Old, edited");
+  assert.equal((await entry({ audience: "plan is team" }, `/${id}`)).status, 400);
+
+  const imp = await agent.post(`/org/projects/${p.id}/import`).set("Origin", ORIGIN).set("X-CSRF-Token", csrf).send({ file: {
+    format: "changelog-alert/updates", version: 1, updates: [{ title: "Targeted", audience: { rules: [{ attribute: "plan", op: "is", value: "pro" }] } }],
+  } });
+  assert.equal(imp.status, 400);
+  assert.match(imp.body.errors[0], /Some updates have an audience\. Your plan/);
+});
+
+test("extensions: the audit log and the tenant's own sign-in provider can be refused", async () => {
+  const { ext } = planned();
+  const t = testApp({ ENCRYPTION_KEY: randomBytes(32).toString("base64") }, { extensions: ext });
+  const { agent, csrf } = await loggedIn(t);
+  const audit = await agent.get("/org/audit");
+  assert.equal(audit.status, 403);
+  assert.match(audit.text, /Upgrade on the Billing page/);
+  const res = await agent.post("/org/settings/sign-in").type("form").set("Origin", ORIGIN).send({
+    _csrf: csrf, preset: "keycloak", issuer: "https://id.example.com/realms/x", client_id: "c", client_secret: "s",
+  });
+  assert.equal(res.status, 403);
+  assert.match(res.text, /Upgrade on the Billing page/);
+  assert.equal(t.tenants.bySlug("org")!.oidc_pending, null);
+});
+
+test("extensions: MCP gets the same refusals as the dashboard", async () => {
+  const { ext } = planned();
+  const t = testApp({}, { extensions: ext });
+  const p = makeProject(t);
+  const admin = t.repos.admins.byId(t.repos.admins.create("admin@example.com", "unused"))!;
+  const { token } = t.repos.apiTokens.create(admin.id, "test", "write", 30);
+  let n = 0;
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = await request(t.app).post("/org/mcp").set("Accept", "application/json, text/event-stream").set("Authorization", `Bearer ${token}`)
+      .send({ jsonrpc: "2.0", id: ++n, method: "tools/call", params: { name, arguments: args } });
+    const res = r.body.result as { isError?: boolean; content: { text: string }[] };
+    return { isError: !!res.isError, text: res.content[0]!.text };
+  };
+  const before = t.repos.projects.list().length;
+  let r = await tool("create_project", { name: "Second", slug: "second" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Upgrade on the Billing page/);
+  assert.equal(t.repos.projects.list().length, before);
+
+  r = await tool("update_project", { project: p.slug, custom_css: ".cla-title { color: red; }" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /custom_css: Your plan/);
+
+  const audience = { match: "all", rules: [{ attribute: "plan", op: "is", value: "pro" }] };
+  r = await tool("create_change", { project: p.slug, title: "Pro reports", audience });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Upgrade on the Billing page/);
+  assert.equal((await tool("create_change", { project: p.slug, title: "For everyone" })).isError, false);
+});
+
+test("extensions: signing in with a provider can't add an admin past the plan, but existing admins still get in", () => {
+  const t = testApp();
+  const refuse = { refuse: (what: Limited) => (what === "admin.add" ? REASON : undefined) };
+  const id = (sub: string, email: string) => ({ subject: `https://kc ${sub}`, email, emailVerified: true, name: email, roles: [], idToken: undefined, claims: {}, claimSources: [] });
+  assert.throws(() => provisionOidcAdmin(t.repos.admins, id("1", "new@example.com"), refuse), (e) => e instanceof OidcLoginError && e.status === 403 && /Upgrade/.test(e.message));
+  assert.equal(t.repos.admins.byEmail("new@example.com"), undefined);
+  const known = provisionOidcAdmin(t.repos.admins, id("2", "known@example.com"));
+  assert.equal(provisionOidcAdmin(t.repos.admins, id("2", "known@example.com"), refuse).id, known.id);
+});
+
+test("extensions: limits are per tenant", async () => {
+  let beta = -1;
+  const { ext } = planned();
+  const t = testApp({}, { extensions: { ...ext, limit: (tenantId, what) => (tenantId === beta ? ext.limit!(tenantId, what) : undefined) } });
+  beta = t.tenants.create("beta", "Beta");
+  const org = await loggedIn(t);
+  const res = await org.agent.post("/org/projects").type("form").set("Origin", ORIGIN).send({ _csrf: org.csrf, name: "Second", slug: "second" });
+  assert.equal(res.status, 303);
+  const b = await loggedIn(t, "admin@example.com", "beta");
+  const refused = await b.agent.post("/beta/projects").type("form").set("Origin", ORIGIN).send({ _csrf: b.csrf, name: "Second", slug: "second" });
+  assert.equal(refused.status, 400);
+});
+
+test("extensions: the widget gets Powered by and loses custom CSS on a plan without it; feeds are reported", async () => {
+  const { ext, feeds } = planned();
+  const t = testApp({}, { extensions: ext });
+  const p = makeProject(t);
+  t.repos.projects.update(p.id, { ...p, customCss: ".cla-title { color: red; }" });
+  makeEntry(t, p.id);
+  const res = await feed(t, p.publicKey);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.poweredBy, "https://changelogalert.com/?ref=widget");
+  assert.equal(res.body.customCss, "");
+  assert.equal(res.body.entries.length, 1);
+  assert.deepEqual(feeds, [[p.tenantId, `a:${ANON}`]]);
+  // The settings preview shows what users will see.
+  const { agent } = await loggedIn(t);
+  const preview = await agent.get(`/org/api/preview/${p.id}/feed`);
+  assert.equal(preview.body.poweredBy, "https://changelogalert.com/?ref=widget");
+  assert.equal(preview.body.customCss, "");
+});
+
+test("extensions: a Powered by link that isn't https is dropped, and a failing feed hook doesn't break the feed", async () => {
+  const { ext } = planned({ branding: "javascript:alert(1)" });
+  const t = testApp({}, { extensions: { ...ext, onWidgetFeed: () => { throw new Error("boom"); } } });
+  const p = makeProject(t);
+  const err = console.error;
+  console.error = () => {};
+  try {
+    const res = await feed(t, p.publicKey);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.poweredBy, undefined);
+  } finally { console.error = err; }
+});
+
+test("extensions: landing page, routes, and dashboard pages with nav and re-authentication", async () => {
+  const { ext } = planned();
+  const t = testApp({}, { extensions: ext });
+  assert.equal((await request(t.app).get("/")).text, "pricing page");
+  assert.equal((await request(t.app).get("/signup")).text, "sign up here");
+  // Dashboard pages need a signed-in admin.
+  const anon = await request(t.app).get("/org/billing");
+  assert.equal(anon.status, 303);
+  assert.match(String(anon.headers.location), /\/org\/login/);
+
+  const { agent } = await loggedIn(t);
+  const projects = await agent.get("/org/projects");
+  assert.match(projects.text, /<a href="\/org\/billing">Billing<\/a>/);
+  const billing = await agent.get("/org/billing");
+  assert.equal(billing.status, 200);
+  assert.match(billing.text, /<h1>Billing for [^<]+<\/h1><p>admin@example.com<\/p>/);
+  const portal = await agent.post("/org/billing/portal").type("form").set("Origin", ORIGIN).send({ _csrf: formCsrfFrom(billing.text) });
+  assert.equal(portal.status, 303);
+  assert.equal(portal.headers.location, "https://billing.example/portal");
+  assert.ok(t.repos.audit.list(10).some((e) => e.action === "billing.portal"));
+  // CSRF still applies to extension pages.
+  assert.equal((await agent.post("/org/billing/portal").type("form").set("Origin", ORIGIN).send({ _csrf: "nope" })).status, 403);
+  // A re-authentication key that would leave the site is dropped.
+  assert.match((await agent.get("/org/login?reauth=billing")).text, /name="reauth" value="billing"/);
+  assert.doesNotMatch((await agent.get("/org/login?reauth=evil")).text, /value="evil"/);
+});

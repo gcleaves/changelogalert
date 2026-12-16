@@ -1,0 +1,120 @@
+name: CI
+
+# Tests on every push to main and on every PR; after they pass on main, deploys
+# to your VPS if you've switched it on (DEPLOY_ENABLED=true, DEPLOY_HOST and
+# friends; forks and PRs skip it). See docs/deploy.md, "Automatic deployment".
+# For a local gate before pushing, enable the pre-push hook:
+# `git config core.hooksPath .githooks`.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same ref supersedes in-flight runs.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, tests and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Same major version as the production image (Dockerfile).
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      # Builds the widget and dashboard assets, type-checks server, widget and
+      # tests, then runs every suite (incl. Keycloak sign-in against a fake IdP).
+      - run: npm test
+      - run: npm run build
+      - name: Check the deploy scripts
+        run: shellcheck deploy/scripts/*.sh .githooks/pre-push
+
+  image:
+    name: Docker image builds and starts
+    runs-on: ubuntu-latest
+    # The VPS builds this image on every deploy; catch a broken Dockerfile here.
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t changelog-alert:ci .
+      - name: Start it read-only, as deployed, and wait for healthy
+        run: |
+          set -euo pipefail
+          # A new database needs a first tenant, or the server refuses to start.
+          docker run -d --name cla --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -e DEFAULT_TENANT_SLUG=ci \
+            -v cla-data:/app/data changelog-alert:ci
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' cla)
+            if [ "$status" = "healthy" ]; then echo "healthy"; exit 0; fi
+            sleep 2
+          done
+          docker logs cla
+          exit 1
+
+  deploy:
+    name: Deploy to VPS
+    # Only after the checks pass, only on a real push to main, and only when
+    # deploys are switched on and a target is configured (so forks and PRs skip
+    # cleanly). Unset DEPLOY_ENABLED to pause deploys without losing the setup.
+    needs: [test, image]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.DEPLOY_ENABLED == 'true' &&
+      vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    environment: production
+    # Never run two deploys at once, and never cancel one mid-flight; queue instead.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      # The VPS fetches from GitHub on its own (a read-only deploy key and an SSH
+      # origin), so this only runs the sync on the box.
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ vars.DEPLOY_HOST }}
+          username: ${{ vars.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            DEPLOY_PATH="${{ vars.DEPLOY_PATH }}"
+            if [ -z "$DEPLOY_PATH" ] || [ ! -d "$DEPLOY_PATH/.git" ]; then
+              echo "DEPLOY_PATH ('$DEPLOY_PATH') is unset or not a git checkout on the host." >&2
+              exit 1
+            fi
+            if [ ! -f "$DEPLOY_PATH/deploy/.env" ]; then
+              echo "$DEPLOY_PATH/deploy/.env is missing; see docs/deploy.md." >&2
+              exit 1
+            fi
+            cd "$DEPLOY_PATH"
+            # Deterministic sync. Host-specific files (deploy/.env, deploy/backup.env,
+            # deploy/backups/) are untracked, so the reset leaves them alone.
+            git fetch --prune origin
+            git reset --hard origin/main
+            cd deploy
+            # --build so the new source lands in the image. Schema migrations run
+            # when the app starts.
+            docker compose up -d --build
+            # Fail the deploy if the new container doesn't come up healthy.
+            status=""
+            for _ in $(seq 1 40); do
+              status=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q changelog-alert)" 2>/dev/null || true)
+              if [ "$status" = "healthy" ]; then echo "changelog-alert is healthy"; break; fi
+              sleep 3
+            done
+            if [ "$status" != "healthy" ]; then
+              echo "changelog-alert did not become healthy (last status: ${status:-unknown})" >&2
+              docker compose logs --tail 80 changelog-alert >&2
+              exit 1
+            fi
+            # Old images pile up with every build; drop dangling ones.
+            docker image prune -f >/dev/null

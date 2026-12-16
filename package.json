@@ -1,0 +1,47 @@
+{
+  "name": "changelog-alert",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "description": "Self-hosted, multi-project changelog with embeddable in-app notification widgets.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build:assets": "node scripts/build-assets.mjs",
+    "build": "npm run build:assets && tsc -p tsconfig.json",
+    "dev": "npm run build:assets && tsx watch src/server.ts",
+    "start": "node dist/src/server.js",
+    "demo": "node scripts/demo-host.mjs",
+    "create-admin": "tsx src/cli/create-admin.ts",
+    "sign-in-method": "tsx src/cli/sign-in-method.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p widget/tsconfig.json --noEmit && tsc -p test/tsconfig.json --noEmit",
+    "test": "npm run build:assets && npm run typecheck && tsx --test test/*.test.ts",
+    "seed": "tsx src/cli/seed.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
+    "jose": "^6.3.1",
+    "markdown-it": "^15.0.3",
+    "nodemailer": "^10.6.6",
+    "openid-client": "^6.9.1",
+    "sanitize-html": "^2.18.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/jsdom": "^30.0.0",
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
+    "@types/sanitize-html": "^2.16.2",
+    "@types/supertest": "^7.2.1",
+    "esbuild": "^0.28.2",
+    "jsdom": "^29.1.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

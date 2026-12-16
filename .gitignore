@@ -1,0 +1,14 @@
+node_modules/
+dist/
+public/widget.js
+public/admin.js
+public/admin.css
+public/*.map
+data/*.db*
+.env
+
+# Deployment: host-specific settings and local backups
+deploy/.env
+deploy/backup.env
+deploy/backups/
+deploy/docker-compose.override.yml

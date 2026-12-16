@@ -1,0 +1,385 @@
+import type { TenantLimits } from "../extensions.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { plainText, renderMarkdown } from "../content/markdown.js";
+import { CATEGORIES, CATEGORY_CASES, UNREAD_CORNERS, UNREAD_RINGS, UNREAD_SIZES, UNREAD_STYLES, CATEGORY_SHAPES, CATEGORY_STYLES, LabelsSchema, POSITIONS, SCHEMES, ThemeSchema, validateCustomCss } from "../content/style.js";
+import { entryProblems, extraProblems, LIMITS, NameSchema, parseOrigins, SlugSchema } from "../content/validate.js";
+import type { Admin } from "../repo/admins.js";
+import type { Entry, EntryRepo } from "../repo/entries.js";
+import type { Project, ProjectRepo } from "../repo/projects.js";
+import type { CollectionRepo } from "../repo/collections.js";
+import { AUDIENCE_LIMITS, audienceForApi, audienceJson, OPS, parseAudience, readAudience, type Audience } from "../content/audience.js";
+
+export interface McpContext {
+  admin: Admin;
+  /** False for read-only API tokens: write tools aren't offered at all. */
+  canWrite: boolean;
+  projects: ProjectRepo;
+  collections: CollectionRepo;
+  entries: EntryRepo;
+  /** What the tenant's plan refuses (extensions.ts). */
+  limits?: TenantLimits;
+  /** This server's URL, for the widget script. */
+  publicUrl: string;
+  /** The tenant's dashboard, e.g. https://changelog.example.com/acme. */
+  dashboardUrl: string;
+  /** Called after each tool runs, for the audit log. */
+  onToolCall?: (tool: string, ok: boolean) => void;
+}
+
+const INSTRUCTIONS = `Changelog Alert publishes product updates ("changes") to in-app widgets, one changelog per project.
+- Refer to a project by its id or slug; list_projects shows both.
+- New changes are drafts unless publish is true. Publish only when the user asks for it: a published change appears in every user's widget straight away (or at publish_at, if that is in the future).
+- Write the description in Markdown. Raw HTML is shown as text, and images must be https URLs.
+- A change can have an audience: rules on the attributes the host app sends about its users (plan, role, locale…). Then only matching users see it, and it never appears on the public page, in RSS or in webhook notifications. Without one, everyone sees it.
+- Deleting projects, rotating keys and managing admins are only possible in the dashboard.`;
+
+/** A tool's failure, reported to the model rather than as a protocol error. */
+class ToolError extends Error {}
+
+const ProjectRef = z.string().min(1).max(60).describe("Project id or slug, from list_projects.");
+const ChangeId = z.number().int().positive().describe("Change id, from list_changes.");
+const When = z.iso.datetime({ offset: true }).describe("ISO 8601 date-time with a timezone, e.g. 2026-12-20T09:00:00Z. A future time schedules the change.");
+const Category = z.enum(CATEGORIES).describe("new, improvement, fix or announcement.");
+const RuleValue = z.union([z.string().max(AUDIENCE_LIMITS.value), z.number(), z.boolean()]);
+const AudienceInput = z.object({
+  match: z.enum(["all", "any"]).default("all").describe("all: a user must match every rule; any: at least one."),
+  rules: z.array(z.object({
+    attribute: z.string().max(40).describe("An attribute name the host app sends, e.g. plan, role, locale, seats, signed_up_at."),
+    op: z.enum(OPS).describe("is, is_not, one_of, not_one_of, contains, not_contains, gt, gte, lt, lte (numbers or ISO dates), exists, missing. A user who doesn't send the attribute matches only missing."),
+    value: z.union([RuleValue, z.array(RuleValue).max(AUDIENCE_LIMITS.values)]).optional().describe("A list for one_of and not_one_of; none for exists and missing. Text compares without case."),
+  })).max(AUDIENCE_LIMITS.rules).describe("An empty list means everyone."),
+}).describe("Who sees it. null: everyone.");
+
+const ThemeInput = z.object({
+  accentColor: z.string().optional().describe("#rrggbb"),
+  backgroundColor: z.string().optional().describe("#rrggbb"),
+  textColor: z.string().optional().describe("#rrggbb"),
+  darkBackgroundColor: z.string().optional().describe("#rrggbb"),
+  darkTextColor: z.string().optional().describe("#rrggbb"),
+  fontFamily: z.string().optional().describe("A CSS font-family list using fonts the host page already has."),
+  borderRadius: z.number().int().optional().describe("0–24 pixels."),
+  position: z.enum(POSITIONS).optional(),
+  colorScheme: z.enum(SCHEMES).optional(),
+  zIndex: z.number().int().optional(),
+  unreadStyle: z.enum(UNREAD_STYLES).optional().describe("Launcher and badge: count (the number of unread updates) or dot."),
+  unreadColor: z.string().optional().describe("#rrggbb for the unread dot or number, or \"\" for the default (accent on the badge, white on the launcher)."),
+  unreadSize: z.enum(UNREAD_SIZES).optional().describe("Size of the unread dot or number."),
+  unreadRing: z.enum(UNREAD_RINGS).optional().describe("Badge: show or hide the outline around the unread indicator."),
+  unreadRingColor: z.string().optional().describe("#rrggbb for the badge's outline, or \"\" for the widget's background colour."),
+  unreadCorner: z.enum(UNREAD_CORNERS).optional().describe("Badge: which corner of the host element the indicator sits on."),
+  unreadOffsetX: z.number().int().optional().describe("Badge: move the indicator right (negative: left), -24 to 24 pixels."),
+  unreadOffsetY: z.number().int().optional().describe("Badge: move the indicator down (negative: up), -24 to 24 pixels."),
+  catNewColor: z.string().optional().describe("#rrggbb for the New category pill, or \"\" to use the accent colour."),
+  catImprovementColor: z.string().optional().describe("#rrggbb for the Improved category pill."),
+  catFixColor: z.string().optional().describe("#rrggbb for the Fixed category pill."),
+  catAnnouncementColor: z.string().optional().describe("#rrggbb for the Announcement category pill."),
+  categoryStyle: z.enum(CATEGORY_STYLES).optional().describe("Category pills: soft (tinted), solid, outline, or text (coloured text only)."),
+  categoryShape: z.enum(CATEGORY_SHAPES).optional().describe("Category pill corners: round, rounded or square."),
+  categoryCase: z.enum(CATEGORY_CASES).optional().describe("Category pill text: upper (capitals) or as-written."),
+}).describe("Theme values to change; others keep their current value.");
+
+const LabelsInput = z.object(
+  Object.fromEntries(Object.keys(LabelsSchema.shape).map((k) => [k, z.string().max(60).optional()])) as Record<keyof typeof LabelsSchema.shape, z.ZodOptional<z.ZodString>>,
+).describe("Widget texts to change (60 characters max each); others keep their current value.");
+
+function iso(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+function statusOf(e: Pick<Entry, "status" | "published_at">, now = Date.now()): "draft" | "scheduled" | "published" {
+  if (e.status === "draft") return "draft";
+  return (e.published_at ?? 0) > now ? "scheduled" : "published";
+}
+
+export function buildMcpServer(c: McpContext): McpServer {
+  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const dashboard = (path: string) => `${c.dashboardUrl}${path}`;
+
+  const project = (ref: string): Project => {
+    const p = /^\d{1,12}$/.test(ref) ? c.projects.byId(Number(ref)) : c.projects.bySlug(ref.trim().toLowerCase());
+    if (!p) throw new ToolError(`No project "${ref}". Call list_projects to see the projects.`);
+    return p;
+  };
+  const change = (p: Project, id: number): Entry => {
+    const e = c.entries.byId(p.id, id);
+    if (!e) throw new ToolError(`Project ${p.slug} has no change ${id}. Call list_changes to see its changes.`);
+    return e;
+  };
+
+  const projectSummary = (p: Project & { entryCount?: number; publishedCount?: number }) => ({
+    id: p.id, slug: p.slug, name: p.name,
+    ...(p.entryCount !== undefined ? { changes: p.entryCount, published: p.publishedCount } : {}),
+    dashboard_url: dashboard(`/projects/${p.id}`),
+  });
+  const changeSummary = (p: Project, e: Entry & { seen_count?: number; opened_count?: number; clicked_count?: number }) => ({
+    id: e.id, title: e.title, summary: e.summary, category: e.category, status: statusOf(e),
+    publish_at: iso(e.published_at), updated_at: iso(e.updated_at),
+    ...(e.shown_again_at ? { shown_again_at: iso(e.shown_again_at) } : {}),
+    ...(e.quiet ? { show_as_new: false } : {}),
+    ...(e.pinned ? { pinned: true } : {}),
+    ...(e.expires_at ? { ends_at: iso(e.expires_at) } : {}),
+    ...(e.cta_url ? { button: { text: e.cta_label ?? "", link: e.cta_url } } : {}),
+    ...(e.audience ? { audience: (() => { const a = readAudience(e.audience); return a === "invalid" ? "unreadable: shown to no one" : audienceForApi(a); })() } : {}),
+    ...(e.seen_count !== undefined ? { seen_by: e.seen_count, opened_by: e.opened_count } : {}),
+    ...(e.clicked_count !== undefined && e.cta_url ? { clicked_by: e.clicked_count } : {}),
+    dashboard_url: dashboard(`/projects/${p.id}/entries/${e.id}`),
+  });
+  const changeDetail = (p: Project, e: Entry) => ({ ...changeSummary(p, e), body_markdown: e.body_md, project: p.slug, created_at: iso(e.created_at) });
+  const projectDetail = (p: Project) => ({
+    ...projectSummary(p),
+    widget: {
+      public_key: p.publicKey,
+      script_url: `${c.publicUrl}/widget.js`,
+      embed_instructions_url: dashboard(`/projects/${p.id}/embed`),
+      allowed_origins: p.allowedOrigins,
+      require_identity: p.requireIdentity,
+    },
+    theme: p.theme, labels: p.labels, custom_css: p.customCss,
+    public_page: p.publicPage ? { url: dashboard(`/changelog/${p.slug}`), rss: dashboard(`/changelog/${p.slug}/rss.xml`) } : null,
+    stats: c.entries.projectStats(p.id),
+    settings_url: dashboard(`/projects/${p.id}/settings`),
+  });
+
+  type Annotations = { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
+  /** Registers a tool whose handler returns JSON, turning ToolError into an error result. */
+  const tool = <S extends z.ZodRawShape>(name: string, title: string, description: string, shape: S, annotations: Annotations, run: (args: z.infer<z.ZodObject<S>>) => unknown) => {
+    server.registerTool(name, { title, description, inputSchema: shape, annotations: { title, openWorldHint: false, ...annotations } }, (async (args: z.infer<z.ZodObject<S>>): Promise<CallToolResult> => {
+      try {
+        const out = run(args);
+        c.onToolCall?.(name, true);
+        return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
+      } catch (err) {
+        c.onToolCall?.(name, false);
+        if (err instanceof ToolError) return { isError: true, content: [{ type: "text", text: err.message }] };
+        throw err;
+      }
+    }) as never);
+  };
+  const fail = (errors: string[]) => { throw new ToolError(errors.join("\n")); };
+
+  /* ------------------------------------------------------------- read -- */
+
+  tool("list_projects", "List projects", "Lists every project (changelog) with its id, slug and number of changes.", {}, { readOnlyHint: true },
+    () => ({ projects: c.projects.list().map(projectSummary) }));
+
+  tool("get_project", "Get project", "A project's widget settings (allowed origins, theme, texts, custom CSS), embed details and read statistics.",
+    { project: ProjectRef }, { readOnlyHint: true },
+    ({ project: ref }) => projectDetail(project(ref)));
+
+  tool("list_changes", "List changes", "Lists a project's changes, newest first, with status (draft, scheduled or published) and how many users have seen and opened each.",
+    {
+      project: ProjectRef,
+      status: z.enum(["all", "draft", "scheduled", "published"]).default("all").describe("Only changes with this status."),
+      limit: z.number().int().min(1).max(200).default(50),
+    },
+    { readOnlyHint: true },
+    ({ project: ref, status, limit }) => {
+      const p = project(ref);
+      const all = c.entries.listForAdmin(p.id).filter((e) => status === "all" || statusOf(e) === status);
+      return { project: p.slug, total: all.length, changes: all.slice(0, limit).map((e) => changeSummary(p, e)) };
+    });
+
+  tool("list_collections", "List collections", "Lists collections: widgets that show several projects' changes in one list. Each has its own key; manage them in the dashboard.", {}, { readOnlyHint: true },
+    () => {
+      const slugs = new Map(c.projects.list().map((p) => [p.id, p.slug]));
+      return {
+        collections: c.collections.list().map((x) => ({
+          id: x.id, slug: x.slug, name: x.name, projects: x.projectIds.map((id) => slugs.get(id)).filter(Boolean),
+          public_key: x.publicKey, public_page: x.publicPage ? { url: dashboard(`/changelog/${x.slug}`), rss: dashboard(`/changelog/${x.slug}/rss.xml`) } : null,
+          dashboard_url: dashboard(`/collections/${x.id}`),
+        })),
+      };
+    });
+
+  tool("get_change", "Get change", "One change in full, including its Markdown description.",
+    { project: ProjectRef, change_id: ChangeId }, { readOnlyHint: true },
+    ({ project: ref, change_id }) => { const p = project(ref); return changeDetail(p, change(p, change_id)); });
+
+  if (!c.canWrite) return server;
+
+  /* ------------------------------------------------------------ write -- */
+
+  /** Button, pin and end date: the same for create_change and update_change. */
+  const EXTRAS = {
+    pinned: z.boolean().optional().describe("true: listed first, before newer changes."),
+    ends_at: When.nullable().optional().describe("When it stops showing in widgets, the public page and RSS (for time-limited news). null clears it."),
+    button_text: z.string().max(LIMITS.ctaLabel).nullable().optional().describe(`Text of a button shown with the change, ${LIMITS.ctaLabel} characters max; empty uses the project's default ("Learn more").`),
+    button_link: z.string().max(LIMITS.ctaUrl).nullable().optional().describe("Where the button goes: https://… or a path in the host app such as /settings. null removes the button."),
+    audience: AudienceInput.nullable().optional(),
+  };
+  /** Checks and resolves them against the change's current values. */
+  const extras = (a: { ends_at?: string | null; button_text?: string | null; button_link?: string | null; audience?: unknown },
+    cur: { cta_label: string | null; cta_url: string | null; expires_at: number | null; audience?: string | null }, publishedAt: number) => {
+    const cta_url = a.button_link === undefined ? cur.cta_url ?? "" : (a.button_link ?? "").trim();
+    const cta_label = a.button_text === undefined ? (a.button_link === null ? "" : cur.cta_label ?? "") : plainText(a.button_text ?? "");
+    const expires_at = a.ends_at === undefined ? cur.expires_at : a.ends_at === null ? null : Date.parse(a.ends_at);
+    const errors = extraProblems({ ctaLabel: cta_label, ctaUrl: cta_url, publishedAt, expiresAt: expires_at });
+    let audience: Audience | null | undefined;
+    if (a.audience !== undefined) {
+      const parsed = parseAudience(a.audience);
+      errors.push(...parsed.errors);
+      audience = parsed.audience;
+      // A new or changed audience needs a plan that has them; one already saved can stay.
+      const refused = parsed.audience && audienceJson(parsed.audience) !== (cur.audience ?? null) ? c.limits?.refuse("audiences") : undefined;
+      if (refused) errors.push(refused);
+    }
+    if (errors.length) fail(errors);
+    return { cta_label: cta_url ? cta_label || null : null, cta_url: cta_url || null, expires_at, audience };
+  };
+
+  tool("create_change", "Create change", "Writes a new change for a project. It's a draft unless publish is true.",
+    {
+      project: ProjectRef,
+      title: z.string().max(LIMITS.title).describe(`Headline, ${LIMITS.title} characters max.`),
+      summary: z.string().max(LIMITS.summary).default("").describe(`One or two sentences shown in the list, ${LIMITS.summary} characters max.`),
+      body_markdown: z.string().max(LIMITS.body).default("").describe("Full description in Markdown, shown when the user expands the change."),
+      category: Category.default("new"),
+      publish: z.boolean().default(false).describe("Publish now (or at publish_at). Leave false to save a draft."),
+      publish_at: When.optional(),
+      show_as_new: z.boolean().default(true).describe("false for a past change added after the fact: it's listed at its date (use a past publish_at) but never counts as unread or pops up as new."),
+      ...EXTRAS,
+    },
+    { readOnlyHint: false, destructiveHint: false },
+    (a) => {
+      const p = project(a.project);
+      const title = plainText(a.title), summary = plainText(a.summary), body_md = a.body_markdown.replace(/\r\n/g, "\n");
+      const errors = entryProblems(title, summary, body_md);
+      if (errors.length) fail(errors);
+      const published_at = a.publish_at ? Date.parse(a.publish_at) : a.publish ? Date.now() : null;
+      const x = extras(a, { cta_label: null, cta_url: null, expires_at: null }, published_at ?? Date.now());
+      const id = c.entries.create(p.id, c.admin.id, {
+        title, summary, body_md, body_html: renderMarkdown(body_md), category: a.category,
+        status: a.publish ? "published" : "draft", published_at, quiet: !a.show_as_new, pinned: a.pinned ?? false, ...x,
+      });
+      return changeDetail(p, change(p, id));
+    });
+
+  tool("update_change", "Edit change", "Edits a change's text, category, button, pin, end date, audience or whether it shows as new. Its status doesn't change: use publish_change or unpublish_change for that. A published change is updated in users' widgets straight away.",
+    {
+      project: ProjectRef,
+      change_id: ChangeId,
+      title: z.string().max(LIMITS.title).optional(),
+      summary: z.string().max(LIMITS.summary).optional(),
+      body_markdown: z.string().max(LIMITS.body).optional(),
+      category: Category.optional(),
+      show_as_new: z.boolean().optional().describe("false: never shown as new. true: shows as new to users who haven't seen it."),
+      ...EXTRAS,
+    },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    (a) => {
+      const p = project(a.project);
+      const e = change(p, a.change_id);
+      const title = a.title === undefined ? e.title : plainText(a.title);
+      const summary = a.summary === undefined ? e.summary : plainText(a.summary);
+      const body_md = a.body_markdown === undefined ? e.body_md : a.body_markdown.replace(/\r\n/g, "\n");
+      const errors = entryProblems(title, summary, body_md);
+      if (errors.length) fail(errors);
+      const x = extras(a, e, e.published_at ?? Date.now());
+      c.entries.update(p.id, e.id, {
+        title, summary, body_md, body_html: renderMarkdown(body_md), category: a.category ?? e.category,
+        status: e.status, published_at: e.published_at, quiet: a.show_as_new === undefined ? undefined : !a.show_as_new,
+        pinned: a.pinned, ...x,
+      });
+      return changeDetail(p, change(p, e.id));
+    });
+
+  tool("publish_change", "Publish change", "Publishes a change so it appears in users' widgets, now or at publish_at.",
+    { project: ProjectRef, change_id: ChangeId, publish_at: When.optional() },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    (a) => {
+      const p = project(a.project);
+      const e = change(p, a.change_id);
+      const published_at = a.publish_at ? Date.parse(a.publish_at) : e.status === "published" ? e.published_at : Date.now();
+      c.entries.update(p.id, e.id, { ...e, audience: undefined, status: "published", published_at });
+      return changeDetail(p, change(p, e.id));
+    });
+
+  tool("unpublish_change", "Unpublish change", "Turns a published or scheduled change back into a draft, removing it from users' widgets.",
+    { project: ProjectRef, change_id: ChangeId },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    (a) => {
+      const p = project(a.project);
+      const e = change(p, a.change_id);
+      c.entries.update(p.id, e.id, { ...e, audience: undefined, status: "draft" });
+      return changeDetail(p, change(p, e.id));
+    });
+
+  tool("show_change_again", "Show change again", "Makes a published change unread for every user again, including those who already saw it, so their widgets show it as new. A change with show_as_new false is announced this way. Seen and opened counts are kept. Only when the user asks for it.",
+    { project: ProjectRef, change_id: ChangeId },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    (a) => {
+      const p = project(a.project);
+      const e = change(p, a.change_id);
+      if (!c.entries.showAgain(p.id, e.id)) throw new ToolError("Only a published change that is already live can be shown again. Publish it first.");
+      return changeDetail(p, change(p, e.id));
+    });
+
+  tool("delete_change", "Delete change", "Deletes a change and its read statistics for good. Prefer unpublish_change if it may be needed again.",
+    { project: ProjectRef, change_id: ChangeId },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    (a) => {
+      const p = project(a.project);
+      const e = change(p, a.change_id);
+      c.entries.delete(p.id, e.id);
+      return { deleted: { id: e.id, title: e.title }, project: p.slug };
+    });
+
+  tool("create_project", "Create project", "Creates a project (a separate changelog with its own widget). Add allowed origins with update_project before embedding it.",
+    { name: z.string().max(80), slug: z.string().max(48).describe("2–48 lowercase letters, digits or hyphens; used to refer to the project.") },
+    { readOnlyHint: false, destructiveHint: false },
+    (a) => {
+      const name = NameSchema.safeParse(a.name), slug = SlugSchema.safeParse(a.slug);
+      const errors = [...(name.success ? [] : [name.error.issues[0]!.message]), ...(slug.success ? [] : [slug.error.issues[0]!.message])];
+      if (slug.success && c.projects.slugTaken(slug.data)) errors.push("That slug is already used by another project or collection.");
+      const refused = c.limits?.refuse("project.create");
+      if (refused) errors.push(refused);
+      if (errors.length || !name.success || !slug.success) return fail(errors);
+      return projectDetail(c.projects.byId(c.projects.create(name.data, slug.data))!);
+    });
+
+  tool("update_project", "Update project settings", "Changes a project's name, slug, allowed origins, identity requirement, public page, theme, widget texts or custom CSS. Only the fields given change.",
+    {
+      project: ProjectRef,
+      name: z.string().max(80).optional(),
+      slug: z.string().max(48).optional(),
+      allowed_origins: z.array(z.string().max(300)).max(LIMITS.origins).optional()
+        .describe("Replaces the list of sites that may load the widget, e.g. [\"https://app.example.com\", \"https://*.example.com\"]."),
+      require_identity: z.boolean().optional().describe("Only accept users identified with a server-signed hash."),
+      public_page: z.boolean().optional().describe("A public changelog page and RSS feed of the live changes, readable by anyone with the link. Only turn it on when the user asks."),
+      theme: ThemeInput.optional(),
+      labels: LabelsInput.optional(),
+      custom_css: z.string().optional().describe("Replaces the custom CSS applied inside the widget. url(), @import and @font-face are refused."),
+    },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    (a) => {
+      const p = project(a.project);
+      const errors: string[] = [];
+      const name = NameSchema.safeParse(a.name ?? p.name);
+      if (!name.success) errors.push(name.error.issues[0]!.message);
+      const slug = SlugSchema.safeParse(a.slug ?? p.slug);
+      if (!slug.success) errors.push(slug.error.issues[0]!.message);
+      else if (c.projects.slugTaken(slug.data, p.id)) errors.push("That slug is already used by another project or collection.");
+      const origins = a.allowed_origins ? parseOrigins(a.allowed_origins.map((s) => s.trim()).filter(Boolean)) : { origins: p.allowedOrigins, errors: [] };
+      errors.push(...origins.errors);
+      const theme = ThemeSchema.safeParse({ ...p.theme, ...a.theme });
+      if (!theme.success) for (const i of theme.error.issues) errors.push(`theme.${i.path.join(".")}: ${i.message}`);
+      const labels = LabelsSchema.safeParse({ ...p.labels, ...a.labels });
+      if (!labels.success) for (const i of labels.error.issues) errors.push(`labels.${i.path.join(".")}: ${i.message}`);
+      const css = validateCustomCss(a.custom_css ?? p.customCss);
+      if (!css.ok) errors.push(...css.errors.map((e) => `custom_css: ${e}`));
+      else if (css.css !== p.customCss && css.css.trim()) {
+        const refused = c.limits?.refuse("customCss");
+        if (refused) errors.push(`custom_css: ${refused}`);
+      }
+      if (errors.length || !name.success || !slug.success || !theme.success || !labels.success || !css.ok) return fail(errors);
+      c.projects.update(p.id, {
+        name: name.data, slug: slug.data, requireIdentity: a.require_identity ?? p.requireIdentity,
+        allowedOrigins: origins.origins, theme: theme.data, labels: labels.data, customCss: css.css, publicPage: a.public_page,
+      });
+      return projectDetail(c.projects.byId(p.id)!);
+    });
+
+  return server;
+}

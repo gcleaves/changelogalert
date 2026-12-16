@@ -1,0 +1,51 @@
+# Production deployment behind a reverse proxy (e.g. Nginx Proxy Manager) that
+# reaches Changelog Alert over a shared Docker network. See docs/deploy.md.
+# Run from this folder:
+#   cp .env.example .env   # then fill it in
+#   docker compose up -d --build
+#
+# No ports are published on the host: the proxy connects to the
+# "changelog-alert" container on port 4000 over the external "proxy" network.
+
+name: ${COMPOSE_PROJECT_NAME:-changelog-alert}
+
+services:
+  changelog-alert:
+    build:
+      context: ..
+    image: ${COMPOSE_PROJECT_NAME:-changelog-alert}:latest
+    container_name: ${CONTAINER_NAME:-changelog-alert}
+    env_file: .env
+    environment:
+      # The proxy is on a private Docker network, so trust its X-Forwarded-For
+      # (and Cloudflare's CF-Connecting-IP behind it) for per-visitor rate limits.
+      # Safe only because no port is published.
+      TRUST_PROXY: "true"
+      DATABASE_PATH: /app/data/changelog.db
+    # The CI deploy waits for "healthy".
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - data:/app/data
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true
+    # The Docker network your reverse proxy container is attached to.
+    name: ${PROXY_NETWORK:?Set PROXY_NETWORK in .env}
+
+volumes:
+  data:

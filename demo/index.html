@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acme App · widget demo</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script src="/demo.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <strong>Acme App</strong>
+    <nav>
+      <a href="#">Dashboard</a><a href="#">Reports</a>
+      <button id="whats-new" type="button">What's new</button>
+    </nav>
+  </header>
+  <main>
+    <h1>Widget demo host</h1>
+    <p>This page runs on a different origin from the Changelog Alert server and sends a strict
+      Content-Security-Policy (no inline scripts or styles), like a hardened production app.</p>
+    <form id="cfg" class="cfg">
+      <label>Project or collection key <input name="key" placeholder="pk_… or ck_…" required></label>
+      <label>Variant
+        <select name="variant">
+          <option>launcher</option><option>badge</option><option>toast</option><option>banner</option><option>inline</option>
+        </select>
+      </label>
+      <label>User id <input name="user" placeholder="(anonymous)"></label>
+      <label>Attributes <input name="attrs" placeholder='{"plan":"pro"}'></label>
+      <button type="submit">Load</button>
+    </form>
+    <p id="status" class="muted"></p>
+    <section>
+      <h2>Changelog</h2>
+      <div id="changelog"><p class="muted">The inline variant renders here.</p></div>
+    </section>
+  </main>
+</body>
+</html>
