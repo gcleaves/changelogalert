@@ -31,6 +31,9 @@ main.narrow { max-width: 420px; padding-top: 10vh; }
 
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
 .card.empty { text-align: center; padding: 40px; color: var(--muted); }
+.card.empty.first-run { text-align: left; padding: 24px; color: var(--text); }
+.first-run ol { margin: 8px 0 0; padding-left: 20px; }
+.first-run li { margin: 6px 0; }
 .auth h1 { font-size: 20px; margin-bottom: 16px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .row { display: flex; gap: 14px; align-items: flex-end; }

@@ -29,7 +29,7 @@ function planned(o: { branding?: string } = {}) {
       nav: () => [{ label: "Billing", path: "/billing" }],
       reauth: { billing: "/billing", evil: "//evil.example" },
       routes: (r, h) => {
-        r.get("/billing", (req, res) => h.render(req, res, "Billing", html`<h1>Billing for ${h.repos(res).tenant.name}</h1><p>${h.admin(res).email}</p>`));
+        r.get("/billing", (req, res) => h.render(req, res, "Billing", html`<h1>Billing for ${h.repos(res).tenant.name}</h1><p>${h.admin(res).email}</p><form id="portal" method="post"><input type="hidden" name="_csrf" value="${h.csrf(req, res)}"></form>`));
         r.post("/billing/portal", h.requireRecentSignIn("billing"), (req, res) => { h.audit(req, res, "billing.portal"); res.redirect(303, "https://billing.example/portal"); });
       },
     },
@@ -227,6 +227,7 @@ test("extensions: landing page, routes, and dashboard pages with nav and re-auth
   const billing = await agent.get("/org/billing");
   assert.equal(billing.status, 200);
   assert.match(billing.text, /<h1>Billing for [^<]+<\/h1><p>admin@example.com<\/p>/);
+  assert.match(billing.text, new RegExp(`<form id="portal" method="post"><input type="hidden" name="_csrf" value="${formCsrfFrom(billing.text)}">`)); // the same token as the page's own forms
   const portal = await agent.post("/org/billing/portal").type("form").set("Origin", ORIGIN).send({ _csrf: formCsrfFrom(billing.text) });
   assert.equal(portal.status, 303);
   assert.equal(portal.headers.location, "https://billing.example/portal");
@@ -274,4 +275,42 @@ test("dashboard notice: shown to signed-in admins on every page, escaped; not on
     const page = await agent.get(path);
     assert.match(page.text, /<div class="notice" role="status">[^<]*85% of this month&#39;s &lt;users&gt;\.<\/div>/, path);
   }
+});
+
+test("public page footer links: shown on list and update pages, only https: and mailto:, escaped", async () => {
+  const t = testApp({}, { extensions: { publicPage: { footerLinks: (tenant, pageUrl) => [
+    { label: "Report abuse", href: `mailto:abuse@example.com?subject=${encodeURIComponent(`Abuse report: ${pageUrl}`)}` },
+    { label: "Terms <b>", href: "https://example.com/terms" },
+    { label: "Bad", href: "javascript:alert(1)" },
+    { label: `Tenant ${tenant.slug}`, href: "http://example.com/plain-http" },
+  ] } } });
+  const p = makeProject(t);
+  t.repos.projects.update(p.id, { ...t.repos.projects.byId(p.id)!, publicPage: true });
+  const id = makeEntry(t, p.id);
+  const list = await request(t.app).get(`/org/changelog/${p.slug}`);
+  assert.equal(list.status, 200);
+  assert.match(list.text, /<footer class="site"><a href="mailto:abuse@example.com\?subject=Abuse%20report%3A%20http%3A%2F%2Flocalhost%3A4000%2Forg%2Fchangelog%2Facme-[a-z0-9]+" rel="noopener nofollow">Report abuse<\/a>/);
+  assert.match(list.text, /Terms &lt;b&gt;/);
+  assert.doesNotMatch(list.text, /javascript:|plain-http/);
+  const entry = await request(t.app).get(`/org/changelog/${p.slug}/${id}`);
+  assert.match(entry.text, new RegExp(`Abuse%20report%3A%20.*%2F${id}"`));
+  // Without the extension there's no footer.
+  const plain = testApp();
+  const q = makeProject(plain);
+  plain.repos.projects.update(q.id, { ...plain.repos.projects.byId(q.id)!, publicPage: true });
+  assert.doesNotMatch((await request(plain.app).get(`/org/changelog/${q.slug}`)).text, /<footer/);
+});
+
+test("first run: an empty workspace shows the steps, and a new project's settings say what's next", async () => {
+  const t = testApp();
+  const { agent, csrf } = await loggedIn(t);
+  for (const p of t.repos.projects.list()) t.repos.projects.delete(p.id);
+  const empty = await agent.get("/org/projects");
+  assert.match(empty.text, /No projects yet\.<\/strong>/);
+  assert.match(empty.text, /Allowed origins<\/strong>/);
+  const created = await agent.post("/org/projects").type("form").set("Origin", ORIGIN).send({ _csrf: csrf, name: "First", slug: "first" });
+  assert.equal(created.status, 303);
+  assert.match(created.headers.location!, /\/settings\?ok=project-created$/);
+  const settings = await agent.get(created.headers.location!);
+  assert.match(settings.text, /Project created\. Next: add your app&#39;s address under Allowed origins/);
 });

@@ -541,7 +541,7 @@ export function adminRoutes(d: Deps): Router {
     }
     const id = R(res).projects.create(name.data, slug.data);
     audit(req, res, "project.created", { project: id, slug: slug.data });
-    res.redirect(303, tp(`/projects/${id}/settings?ok=created`));
+    res.redirect(303, tp(`/projects/${id}/settings?ok=project-created`));
   });
 
   r.get("/projects/:id", (req, res) => {
@@ -1271,6 +1271,7 @@ export function adminRoutes(d: Deps): Router {
     const helpers: DashboardHelpers = {
       repos: R, admin: me,
       render: (req, res, title, body, opts) => render(req, res, title, body, opts),
+      csrf: (req, res) => auth.csrfToken(req, res),
       audit: (req, res, action, detail) => audit(req, res, action, detail),
       requireRecentSignIn: (key) => {
         if (!Object.hasOwn(NEXT, key)) throw new Error(`requireRecentSignIn: "${key}" isn't in dashboard.reauth`);

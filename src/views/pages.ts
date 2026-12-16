@@ -145,7 +145,14 @@ export function projectsPage(o: { projects: ProjectListItem[]; csrf: string; err
 <div class="grid-2">
   <section>
     ${o.projects.length === 0
-      ? html`<div class="card empty"><p>No projects yet. Create one to get an embeddable changelog.</p></div>`
+      ? html`<div class="card empty first-run">
+          <p><strong>No projects yet.</strong> A project is one changelog, usually one per app. To get it into your app:</p>
+          <ol>
+            <li>Create a project with the form here.</li>
+            <li>Under its <strong>Allowed origins</strong>, add your app's address, such as <code>https://app.example.com</code>.</li>
+            <li>Copy the snippet from its <strong>Embed</strong> tab into your app, then publish your first update.</li>
+          </ol>
+        </div>`
       : html`<ul class="project-list">${o.projects.map((p) => html`
         <li class="card">
           <a href="${tp(`/projects/${p.id}`)}" class="project-link">

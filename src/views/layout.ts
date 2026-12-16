@@ -16,6 +16,7 @@ const skipped = (skip: number, why: string) => (skip ? ` ${skip} skipped: ${why}
 const FLASH: Record<string, string | ((c: FlashCounts) => string)> = {
   saved: "Changes saved.",
   created: "Created.",
+  "project-created": "Project created. Next: add your app's address under Allowed origins and save, then copy the snippet from the Embed tab.",
   deleted: "Deleted.",
   published: "Published.",
   scheduled: "Scheduled.",

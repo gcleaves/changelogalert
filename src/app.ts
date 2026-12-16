@@ -238,7 +238,7 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
   };
   const tenantRouter = Router();
   // Public changelog pages: no session, no dashboard headers.
-  tenantRouter.use(publicPageRoutes({ feed, publicUrl: config.publicUrl, prefix: prefixOf }));
+  tenantRouter.use(publicPageRoutes({ feed, publicUrl: config.publicUrl, prefix: prefixOf, footerLinks: ext.publicPage?.footerLinks }));
   tenantRouter.use(tenantMcpRoutes({ auth: mcpAuth, publicUrl: config.publicUrl, selfOrigin, authorizationServer, prefix: prefixOf }));
   tenantRouter.use(adminHeaders(config.secureCookies, formActionOrigins), adminRoutes({
     sessions, feed, apiTokens, auth, publicUrl: config.publicUrl, setup, signIn, allowPrivateIssuers: config.tenantOidcAllowPrivate,

@@ -48,6 +48,8 @@ export interface DashboardHelpers {
   repos(res: Response): TenantRepos;
   admin(res: Response): Admin;
   render(req: Request, res: Response, title: string, body: SafeHtml, opts?: { status?: number }): void;
+  /** The signed-in admin's CSRF token, for forms (field `_csrf`). */
+  csrf(req: Request, res: Response): string;
   /** Records an event in the tenant's audit log, as the signed-in admin. */
   audit(req: Request, res: Response, action: string, detail?: Record<string, unknown>): void;
   /** Sends the admin to sign in again unless they did in the last 15 minutes; `key` is one of `dashboard.reauth`. */
@@ -90,8 +92,18 @@ export interface Extensions {
     /** A notice at the top of every dashboard page, such as a usage warning. Plain text. */
     notice?(tenant: Tenant): string | undefined;
   };
+  /** Public changelog pages (/<tenant>/changelog/<slug>). */
+  publicPage?: {
+    /**
+     * Links in a small footer, such as "Report abuse". `href` must be https: or
+     * mailto:; others are dropped. `pageUrl` is the page's own address.
+     */
+    footerLinks?(tenant: Tenant, pageUrl: string): FooterLink[];
+  };
   /** The operator console (/platform). */
   platform?: {
+    /** Extra links in the console's top bar; `path` is under /platform, such as "/signups". */
+    nav?: { label: string; path: string }[];
     /** An extra column in the tenants list. */
     column?: { label: string; cell(tenant: Tenant): SafeHtml | string };
     /** An extra section on a tenant's page, after its details. */
@@ -100,6 +112,15 @@ export interface Extensions {
     routes?(r: Router, h: PlatformHelpers): void;
   };
 }
+
+export interface FooterLink {
+  label: string;
+  href: string;
+}
+
+/** Only links that are safe to show on a public page. */
+export const safeFooterLinks = (links: FooterLink[] | undefined): FooterLink[] =>
+  (links ?? []).filter((l) => /^(https:\/\/|mailto:)/i.test(l.href) && l.label.trim() !== "").slice(0, 5);
 
 /** A tenant's limits from the extensions, or none. */
 export function limitsFor(ext: Extensions, tenantId: number): TenantLimits {

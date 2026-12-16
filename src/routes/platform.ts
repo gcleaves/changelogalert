@@ -120,7 +120,7 @@ export function platformRoutes(d: Deps): Router {
   const render = (req: Request, res: Response, title: string, body: SafeHtml, status = 200) =>
     void res.status(status).type("html").send(views.platformLayout({
       title, body, operator: res.locals.operator, csrf: csrf(res), flash: str(req.query.ok) || undefined,
-      narrow: !res.locals.operator,
+      narrow: !res.locals.operator, nav: d.extension?.nav?.filter((l) => /^\/[a-z0-9/-]*$/.test(l.path)),
     }));
   const loginPage = (req: Request, res: Response, o: { error?: string; notice?: string; reauth?: boolean; back?: number; status?: number; providerSignOut?: { name: string; url: string } } = {}) =>
     render(req, res, "Sign in", views.platformLoginPage({ available, noRole: !!d.oidc && !available, providerName: d.oidcConfig?.displayName, ...o }), o.status ?? (available ? 200 : 404));
