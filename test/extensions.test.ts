@@ -1,8 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
-import type { Extensions, Limited } from "../src/extensions.js";
+import { loadExtensions, type Extensions, type Limited } from "../src/extensions.js";
 import { OidcLoginError } from "../src/security/oidc.js";
 import { provisionOidcAdmin } from "../src/security/provision.js";
 import { html } from "../src/views/html.js";
@@ -232,4 +236,32 @@ test("extensions: landing page, routes, and dashboard pages with nav and re-auth
   // A re-authentication key that would leave the site is dropped.
   assert.match((await agent.get("/org/login?reauth=billing")).text, /name="reauth" value="billing"/);
   assert.doesNotMatch((await agent.get("/org/login?reauth=evil")).text, /value="evil"/);
+});
+
+test("loadExtensions: none without the folder; the factory gets the database and config; a wrong export is refused", async () => {
+  const t = testApp();
+  const ctx = { db: t.db, config: t.config };
+  const dir = mkdtempSync(join(tmpdir(), "cla-ext-"));
+  try {
+    const url = pathToFileURL(`${dir}/`);
+    assert.equal(await loadExtensions(ctx, url), undefined);
+
+    writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+    writeFileSync(join(dir, "index.js"), `export default async ({ db, config }) => ({
+      limit: () => "from " + config.publicUrl + " " + typeof db.prepare,
+    });`);
+    const ext = await loadExtensions(ctx, url);
+    assert.equal(ext?.limit?.(1, "project.create"), `from ${t.config.publicUrl} function`);
+
+    const bad = mkdtempSync(join(tmpdir(), "cla-ext-"));
+    try {
+      writeFileSync(join(bad, "package.json"), '{"type":"module"}');
+      writeFileSync(join(bad, "index.js"), "export default { limit: () => 'x' };");
+      await assert.rejects(loadExtensions(ctx, pathToFileURL(`${bad}/`)), /must export a default function/);
+    } finally {
+      rmSync(bad, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

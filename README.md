@@ -321,7 +321,8 @@ npm test            # XSS payloads (server + client sanitizer), CSS injection, C
 ```
 src/
   app.ts, server.ts, config.ts, db.ts   app wiring, SQLite schema and migrations
-  extensions.ts                         extension points: plan limits, extra routes and dashboard pages (none by default)
+  extensions.ts                         extension points: plan limits, extra routes and dashboard pages (none by default),
+                                        loaded from an optional extensions/index.ts at the root (not in this repository)
   security/                             passwords, sessions/CSRF, cookies, headers, identity HMAC, rate limits,
                                         Keycloak/OIDC sign-in, tenants' own providers (settings, membership rules,
                                         guarded fetch, encrypted secrets), client IP behind proxies, MCP bearer tokens

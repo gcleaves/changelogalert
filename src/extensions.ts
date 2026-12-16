@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs";
 import type { Express, Request, RequestHandler, Response, Router } from "express";
+import type { AppConfig } from "./config.js";
+import type { DB } from "./db.js";
 import type { Admin } from "./repo/admins.js";
 import type { TenantRepos } from "./repo/index.js";
 import type { Tenant } from "./repo/tenants.js";
@@ -9,6 +12,11 @@ import type { SafeHtml } from "./views/html.js";
  * hosted service with plans and billing) without changing these files. A server
  * started without extensions (`npm start`, the Docker image) has no limits and
  * none of the extra pages.
+ *
+ * To add extensions, put an `extensions/index.ts` at the repository's root
+ * (this repository has none) whose default export is an ExtensionsFactory.
+ * It's compiled with the server and loaded at start. Being a folder of its own,
+ * a fork that adds one can keep merging this repository without conflicts.
  */
 
 /** What a tenant's plan may refuse. Checked for the tenant's own admins, never for operators or the CLIs. */
@@ -75,4 +83,21 @@ export interface Extensions {
 export function limitsFor(ext: Extensions, tenantId: number): TenantLimits {
   const limit = ext.limit;
   return limit ? { refuse: (what) => limit(tenantId, what) } : NO_LIMITS;
+}
+
+/** What an `extensions/index.ts` exports by default. Called once at start, before the server listens. */
+export type ExtensionsFactory = (ctx: { db: DB; config: AppConfig }) => Extensions | Promise<Extensions>;
+
+/**
+ * Loads `index.js` (or, under tsx, `index.ts`) from `dir` and calls its default
+ * export. Undefined when the folder has neither, as in this repository. A folder
+ * whose default export isn't a function is refused: better not to start than to
+ * run without the limits someone meant to apply.
+ */
+export async function loadExtensions(ctx: { db: DB; config: AppConfig }, dir: URL = new URL("../extensions/", import.meta.url)): Promise<Extensions | undefined> {
+  const js = new URL("index.js", dir);
+  if (!existsSync(js) && !existsSync(new URL("index.ts", dir))) return undefined;
+  const mod = (await import(js.href)) as { default?: unknown };
+  if (typeof mod.default !== "function") throw new Error(`${js.pathname} must export a default function (an ExtensionsFactory).`);
+  return await (mod.default as ExtensionsFactory)(ctx);
 }
