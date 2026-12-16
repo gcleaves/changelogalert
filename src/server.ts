@@ -1,13 +1,16 @@
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
+import { loadExtensions } from "./extensions.js";
 
 const config = loadConfig();
 const db = openDatabase(config.databasePath, { defaultTenant: config.defaultTenant ?? undefined });
-const { app, setup, tenants, primaryTenant, prefixOf, mailer } = createApp(config, db);
+const extensions = await loadExtensions({ db, config });
+const { app, setup, tenants, primaryTenant, prefixOf, mailer } = createApp(config, db, { extensions });
 
 const server = app.listen(config.port, () => {
   console.log(`Changelog Alert listening on ${config.publicUrl}`);
+  if (extensions) console.log("Extensions: loaded from extensions/");
   const root = config.singleTenant ? primaryTenant() : undefined;
   if (root) {
     const others = tenants.count() - 1;
