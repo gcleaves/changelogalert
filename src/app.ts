@@ -208,7 +208,7 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
       res.setHeader("Content-Security-Policy", landingCsp(!!widget));
       res.setHeader("X-Frame-Options", "DENY");
       res.setHeader("Cache-Control", "public, max-age=300");
-      res.type("html").send(landingPage(config.publicUrl, widget));
+      res.type("html").send(landingPage(config.publicUrl, widget, ext.landingExtras?.()));
     });
   }
 

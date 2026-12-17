@@ -80,6 +80,12 @@ export interface Extensions {
   onWidgetFeed?(tenantId: number, userKey: string | null): void;
   /** Replaces the landing page at / (multitenant mode only). */
   landing?: RequestHandler;
+  /**
+   * Additions to the built-in landing page at / (multitenant mode), such as a
+   * hosted service's pricing and sign-up. Called on each request; not used
+   * when `landing` replaces the page.
+   */
+  landingExtras?(): LandingExtras;
   /** Extra routes outside every tenant, such as sign-up or a payment provider's webhook. Mounted before the tenant routes. */
   routes?(app: Express): void;
   dashboard?: {
@@ -122,6 +128,21 @@ export interface Extensions {
 export interface FooterLink {
   label: string;
   href: string;
+}
+
+/** Additions to the built-in landing page. Links may be paths on this site, https: or mailto:. */
+export interface LandingExtras {
+  /** Links in the top bar, before "Sign in". */
+  nav?: FooterLink[];
+  /** Buttons under the hero's text; the first is the main one. */
+  actions?: FooterLink[];
+  /**
+   * Sections after the built-in ones. They can use the page's classes:
+   * section, h2, .sub, .grid (.grid.four for four columns), .card, .price, .actions, .btn (.btn.primary).
+   */
+  sections?: SafeHtml;
+  /** Links in the footer. */
+  footer?: FooterLink[];
 }
 
 /** Only links that are safe to show on a public page. */

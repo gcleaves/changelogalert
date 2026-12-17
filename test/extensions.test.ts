@@ -318,3 +318,29 @@ test("first run: an empty workspace shows the steps, and a new project's setting
   const settings = await agent.get(created.headers.location!);
   assert.match(settings.text, /Project created\. Next: add your app&#39;s address under Allowed origins/);
 });
+
+test("extensions: additions to the built-in landing page, with unsafe links dropped", async () => {
+  const ext: Extensions = {
+    landingExtras: () => ({
+      nav: [{ label: "Pricing", href: "/pricing" }, { label: "Evil", href: "//evil.example" }, { label: "Script", href: "javascript:alert(1)" }],
+      actions: [{ label: "Start free", href: "/signup" }, { label: "See <plans>", href: "/pricing" }],
+      sections: html`<section><h2>Plans</h2></section>`,
+      footer: [{ label: "Terms", href: "/terms" }, { label: "Mail", href: "mailto:help@example.com" }, { label: "Back", href: "/\\evil.example" }],
+    }),
+  };
+  const res = await request(testApp({}, { extensions: ext }).app).get("/");
+  assert.equal(res.status, 200);
+  assert.match(res.text, /<nav class="nav" aria-label="Site"><a href="\/pricing">Pricing<\/a><a href="\/login">Sign in<\/a><\/nav>/);
+  assert.match(res.text, /<div class="actions"><a class="btn primary" href="\/signup">Start free<\/a><a class="btn" href="\/pricing">See &lt;plans&gt;<\/a><\/div>/);
+  assert.match(res.text, /<section><h2>Plans<\/h2><\/section>\n<\/main>/);
+  assert.match(res.text, /<div class="links"><a href="\/terms">Terms<\/a><a href="mailto:help@example.com">Mail<\/a><\/div><\/footer>/);
+  assert.doesNotMatch(res.text, /evil\.example|javascript:/);
+  // The page's own stylesheet is still the one the CSP allows.
+  const style = /<style>([\s\S]*?)<\/style>/.exec(res.text)![1]!;
+  const { createHash } = await import("node:crypto");
+  assert.ok(String(res.headers["content-security-policy"]).includes(`'sha256-${createHash("sha256").update(style).digest("base64")}'`));
+
+  // Without additions, the page is as before.
+  const plain = await request(testApp().app).get("/");
+  assert.doesNotMatch(plain.text, /class="actions"|class="links"/);
+});

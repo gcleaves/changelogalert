@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { assetUrl } from "../assets.js";
+import type { FooterLink, LandingExtras } from "../extensions.js";
 import { escapeHtml } from "./html.js";
 
 /**
@@ -70,10 +71,19 @@ pre .k{color:#a5b4fc}pre .s{color:#86efac}
 .trust li{padding-left:28px;position:relative;color:var(--muted);font-size:15px}
 .trust li::before{content:"✓";position:absolute;left:0;color:var(--fix);font-weight:700}
 .trust b{color:var(--text)}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 0}
+.btn{display:inline-block;font-size:16px;font-weight:600;padding:11px 20px;border-radius:10px;text-decoration:none;color:var(--text);background:var(--card);border:1px solid var(--border)}
+.btn:hover{filter:brightness(.97)}
+.btn.primary{color:#fff;background:var(--accent);border-color:var(--accent)}
+.grid.four{grid-template-columns:repeat(4,1fr)}
+.price{font-size:28px;font-weight:700;color:var(--text);margin:4px 0 8px}
+.price small{font-size:14px;font-weight:400;color:var(--muted)}
 footer{border-top:1px solid var(--border);padding:28px 0 40px;color:var(--muted);font-size:14px}
+footer .links{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px}
+footer .links a{color:var(--muted)}
 .brand,.nav a,.whats-new{white-space:nowrap}
 @media (max-width:480px){.wrap{padding:0 16px}.changelog-link{display:none}.nav{gap:12px}.brand{font-size:15px}.whats-new{padding:6px 12px}}
-@media (max-width:860px){.hero{grid-template-columns:1fr;gap:40px;padding:32px 0 56px}.grid,.steps{grid-template-columns:1fr}.trust{grid-template-columns:1fr}}`;
+@media (max-width:860px){.hero{grid-template-columns:1fr;gap:40px;padding:32px 0 56px}.grid,.grid.four,.steps{grid-template-columns:1fr}.trust{grid-template-columns:1fr}}`;
 
 const STYLE_HASH = `'sha256-${createHash("sha256").update(CSS).digest("base64")}'`;
 
@@ -101,7 +111,15 @@ const FEATURES: [string, string][] = [
   ["Works with AI assistants", "Connect Claude or another assistant over MCP and ask it to draft, publish or tidy up your updates."],
 ];
 
-export function landingPage(publicUrl: string, widget?: LandingWidget): string {
+/** Paths on this site (not protocol-relative), https: and mailto:; at most `max`. */
+const safeLinks = (links: FooterLink[] | undefined, max: number): FooterLink[] =>
+  (links ?? []).filter((l) => /^(\/(?![/\\])|https:\/\/|mailto:)/i.test(l.href) && l.label.trim() !== "").slice(0, max);
+const link = (l: FooterLink, cls?: string) => `<a${cls ? ` class="${cls}"` : ""} href="${escapeHtml(l.href)}">${escapeHtml(l.label)}</a>`;
+
+export function landingPage(publicUrl: string, widget?: LandingWidget, extras: LandingExtras = {}): string {
+  const nav = safeLinks(extras.nav, 4).map((l) => link(l)).join("");
+  const actions = safeLinks(extras.actions, 3).map((l, i) => link(l, i === 0 ? "btn primary" : "btn")).join("");
+  const footerLinks = safeLinks(extras.footer, 8).map((l) => link(l)).join("");
   const features = FEATURES.map(([h, p]) => `<div class="card"><h3>${h}</h3><p>${p}</p></div>`).join("\n");
   const origin = publicUrl.replace(/[<>"&]/g, "");
   return `<!DOCTYPE html>
@@ -120,7 +138,7 @@ export function landingPage(publicUrl: string, widget?: LandingWidget): string {
 <body>
 <div class="wrap">
 <header class="top"><div class="brand"><span class="mark" aria-hidden="true"></span>Changelog Alert</div>
-<nav class="nav" aria-label="Site">${widget?.publicPage ? `<a class="changelog-link" href="${escapeHtml(widget.publicPage)}">Changelog</a>` : ""}${widget ? `<button type="button" class="whats-new" id="whats-new">What's new</button>` : ""}<a href="/login">Sign in</a></nav></header>
+<nav class="nav" aria-label="Site">${widget?.publicPage ? `<a class="changelog-link" href="${escapeHtml(widget.publicPage)}">Changelog</a>` : ""}${widget ? `<button type="button" class="whats-new" id="whats-new">What's new</button>` : ""}${nav}<a href="/login">Sign in</a></nav></header>
 
 <main>
 <div class="hero">
@@ -132,7 +150,8 @@ export function landingPage(publicUrl: string, widget?: LandingWidget): string {
       <li>One script tag, no cookies, works under a strict Content Security Policy</li>
       <li>Updates aimed at the users they matter to</li>
       <li>A dashboard for your team, with sign-in through your own identity provider</li>
-    </ul>
+    </ul>${actions ? `
+    <div class="actions">${actions}</div>` : ""}
   </div>
   <div aria-hidden="true">
     <div class="panel">
@@ -179,9 +198,10 @@ ${features}
     <li><b>Your identity provider.</b> Admins sign in with Google, Microsoft Entra, Keycloak or any OpenID Connect provider.</li>
   </ul>
 </section>
+${extras.sections?.value ?? ""}
 </main>
 
-<footer>Changelog Alert. Have a workspace? <a href="/login">Sign in</a>.</footer>
+<footer>Changelog Alert. Have a workspace? <a href="/login">Sign in</a>.${footerLinks ? `<div class="links">${footerLinks}</div>` : ""}</footer>
 </div>${widget ? `
 <script src="${escapeHtml(assetUrl("/widget.js"))}" data-project="${escapeHtml(widget.publicKey)}" data-variant="badge" data-target="#whats-new" defer></script>` : ""}
 </body>
