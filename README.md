@@ -15,6 +15,8 @@ Open source under the AGPL (the widget is MIT). A hosted version is coming at [c
 - **MCP server for AI assistants.** Claude and other MCP clients can draft, publish and edit changes and tune project settings at `/mcp`, signing in with Keycloak, the tenant's own provider or a dashboard API token. See [docs/mcp.md](docs/mcp.md).
 - **Ready to deploy.** Docker Compose behind Nginx Proxy Manager and Cloudflare, nightly encrypted backups to S3 with restic, and CI that deploys to your VPS. See [docs/deploy.md](docs/deploy.md).
 
+**New here?** [docs/getting-started.md](docs/getting-started.md) takes you from a new project to your first update in your app.
+
 Stack: Node.js ≥ 22.13, Express 5, SQLite (`node:sqlite`, no native build), TypeScript, and a framework-free widget (about 30 KB minified) that renders in a Shadow DOM.
 
 ---
