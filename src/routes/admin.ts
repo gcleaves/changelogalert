@@ -424,7 +424,7 @@ export function adminRoutes(d: Deps): Router {
   const welcome = (req: Request, res: Response, o: { status?: number; errors?: string[]; purpose?: LinkPurpose; email?: string } = {}) => {
     // The token is in this page's URL: keep it out of Referer headers and caches.
     res.setHeader("Referrer-Policy", "same-origin");
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", "no-store, no-transform");
     render(req, res, o.email ? "Set your password" : "Link expired",
       pages.welcomePage({ csrf: auth.csrfToken(req, res), token: String(req.params.token), errors: o.errors, purpose: o.purpose, email: o.email }),
       { status: o.status, narrow: true, privateUrl: true });

@@ -53,7 +53,7 @@ test("workspace finder: /login asks which workspace and remembers the last one",
   // Names no workspace to a browser that hasn't signed in to one.
   assert.doesNotMatch(page.text, /\/org\b|\/beta\b|Beta|Continue to/);
   assert.equal(page.headers["set-cookie"], undefined);
-  assert.equal(page.headers["cache-control"], "no-store");
+  assert.equal(page.headers["cache-control"], "no-store, no-transform");
   assert.match(String(page.headers["content-security-policy"]), /default-src 'none'.*form-action 'self'/);
 
   // Typed or pasted addresses lead to the workspace's root (sign-in, or the dashboard).
