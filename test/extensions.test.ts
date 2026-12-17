@@ -28,6 +28,7 @@ function planned(o: { branding?: string } = {}) {
     dashboard: {
       nav: () => [{ label: "Billing", path: "/billing" }],
       reauth: { billing: "/billing", evil: "//evil.example" },
+      formActionOrigins: ["https://billing.example/portal", "http://plain.example", "not a url"],
       routes: (r, h) => {
         r.get("/billing", (req, res) => h.render(req, res, "Billing", html`<h1>Billing for ${h.repos(res).tenant.name}</h1><p>${h.admin(res).email}</p><form id="portal" method="post"><input type="hidden" name="_csrf" value="${h.csrf(req, res)}"></form>`));
         r.post("/billing/portal", h.requireRecentSignIn("billing"), (req, res) => { h.audit(req, res, "billing.portal"); res.redirect(303, "https://billing.example/portal"); });
@@ -231,6 +232,9 @@ test("extensions: landing page, routes, and dashboard pages with nav and re-auth
   const portal = await agent.post("/org/billing/portal").type("form").set("Origin", ORIGIN).send({ _csrf: formCsrfFrom(billing.text) });
   assert.equal(portal.status, 303);
   assert.equal(portal.headers.location, "https://billing.example/portal");
+  // The redirect is allowed by the page's CSP (form-action), as an origin; others aren't added.
+  assert.match(String(billing.headers["content-security-policy"]), /form-action 'self' https:\/\/billing\.example;/);
+  assert.doesNotMatch(String(billing.headers["content-security-policy"]), /plain\.example|not a url/);
   assert.ok(t.repos.audit.list(10).some((e) => e.action === "billing.portal"));
   // CSRF still applies to extension pages.
   assert.equal((await agent.post("/org/billing/portal").type("form").set("Origin", ORIGIN).send({ _csrf: "nope" })).status, 403);

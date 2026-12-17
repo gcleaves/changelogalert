@@ -230,11 +230,20 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
 
   /* ----------------------------------------------------- /:tenant -- */
 
+  /** Extensions' form destinations, as https origins only. */
+  const extraFormActions = (ext.dashboard?.formActionOrigins ?? []).flatMap((o) => {
+    try {
+      const u = new URL(o);
+      return u.protocol === "https:" ? [u.origin] : [];
+    } catch {
+      return [];
+    }
+  });
   /** Signing out redirects to the tenant's provider, which the CSP's form-action must allow. */
   const formActionOrigins = (res: Response): string[] => {
     const m = signIn.method((res.locals.repos as TenantRepos).tenant);
     const issuer = m.kind === "server" ? m.oidc.issuerUrl : m.kind === "tenant" ? m.settings.issuer : null;
-    return issuer ? [new URL(issuer).origin] : [];
+    return [...(issuer ? [new URL(issuer).origin] : []), ...extraFormActions];
   };
   const tenantRouter = Router();
   // Public changelog pages: no session, no dashboard headers.

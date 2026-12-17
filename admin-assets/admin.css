@@ -62,7 +62,7 @@ input, select, textarea {
   border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; width: 100%;
 }
 input[type="color"] { padding: 2px; height: 36px; width: 64px; }
-input[type="checkbox"] { width: auto; }
+input[type="checkbox"], input[type="radio"] { width: auto; }
 textarea { resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 
