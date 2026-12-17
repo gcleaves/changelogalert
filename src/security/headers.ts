@@ -40,7 +40,8 @@ export function adminHeaders(secure: boolean, formActionOrigins: string[] | ((re
   return (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader("Content-Security-Policy", fixed ?? adminCsp((formActionOrigins as (res: Response) => string[])(res)));
     res.setHeader("X-Frame-Options", "DENY");
-    res.setHeader("Cache-Control", "no-store");
+    // no-transform: proxies such as Cloudflare (email obfuscation) mustn't rewrite pages whose CSP blocks their scripts.
+    res.setHeader("Cache-Control", "no-store, no-transform");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     if (secure) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     next();

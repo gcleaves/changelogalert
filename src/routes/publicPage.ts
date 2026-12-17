@@ -51,7 +51,7 @@ export function publicPageRoutes({ feed, publicUrl, prefix, footerLinks }: Deps)
       "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
     ].filter(Boolean).join("; "));
     res.setHeader("X-Frame-Options", "DENY");
-    res.setHeader("Cache-Control", "public, max-age=60");
+    res.setHeader("Cache-Control", "public, max-age=60, no-transform");
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   };
 

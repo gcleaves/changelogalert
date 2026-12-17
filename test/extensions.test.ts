@@ -335,6 +335,7 @@ test("extensions: additions to the built-in landing page, with unsafe links drop
   assert.match(res.text, /<section><h2>Plans<\/h2><\/section>\n<\/main>/);
   assert.match(res.text, /<div class="links"><a href="\/terms">Terms<\/a><a href="mailto:help@example.com">Mail<\/a><\/div><\/footer>/);
   assert.doesNotMatch(res.text, /evil\.example|javascript:/);
+  assert.equal(res.headers["cache-control"], "public, max-age=300, no-transform");
   // The page's own stylesheet is still the one the CSP allows.
   const style = /<style>([\s\S]*?)<\/style>/.exec(res.text)![1]!;
   const { createHash } = await import("node:crypto");

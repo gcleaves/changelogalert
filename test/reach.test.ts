@@ -122,7 +122,7 @@ test("public page: off by default; when on, live updates only, pinned first, a p
 
   const page = await request(t.app).get(base);
   assert.equal(page.status, 200);
-  assert.match(String(page.headers["cache-control"]), /public, max-age=60/);
+  assert.match(String(page.headers["cache-control"]), /public, max-age=60, no-transform/);
   const nonce = /style-src 'nonce-([^']+)'/.exec(String(page.headers["content-security-policy"]))?.[1];
   assert.ok(nonce);
   assert.match(page.text, new RegExp(`<style nonce="${nonce.replace(/[+/=]/g, "\\$&")}">`));

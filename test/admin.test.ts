@@ -22,7 +22,7 @@ test("admin pages send a strict CSP and anti-framing headers", async () => {
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
   assert.match(csp, /frame-ancestors 'none'/);
   assert.equal(res.headers["x-frame-options"], "DENY");
-  assert.equal(res.headers["cache-control"], "no-store");
+  assert.equal(res.headers["cache-control"], "no-store, no-transform");
 });
 
 test("pages load the dashboard's files by a hash of their contents", async () => {
