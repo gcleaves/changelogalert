@@ -89,6 +89,12 @@ export interface Extensions {
     routes?(r: Router, h: DashboardHelpers): void;
     /** Keys for requireRecentSignIn, and the dashboard path to return to after signing in again. */
     reauth?: Record<string, string>;
+    /**
+     * Sites the dashboard's forms may lead to, such as a payment provider's
+     * checkout (https origins). Browsers apply the CSP's form-action to the
+     * redirect after a form is posted, so a form that redirects there needs it.
+     */
+    formActionOrigins?: string[];
     /** A notice at the top of every dashboard page, such as a usage warning. Plain text. */
     notice?(tenant: Tenant): string | undefined;
   };
