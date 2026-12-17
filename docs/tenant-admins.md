@@ -2,7 +2,7 @@
 
 Changelog Alert keeps each organization in its own **tenant**, at its own address: `https://changelog.example.com/<tenant>/`. A tenant has its own projects, admins, sign-in settings, API tokens and audit log, and nothing in it is visible to other tenants. This guide is for the admins of one tenant. The person who runs the server (the **server operator**) creates tenants; see [deploy.md](deploy.md).
 
-For writing updates and embedding the widget, see [Using the dashboard](../README.md#using-the-dashboard) and [Embedding](../README.md#embedding).
+For a first project and update, see [Getting started](getting-started.md); for the details of writing updates and embedding the widget, [Using the dashboard](../README.md#using-the-dashboard) and [Embedding](../README.md#embedding).
 
 ## Getting started
 
