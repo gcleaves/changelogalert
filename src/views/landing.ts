@@ -76,8 +76,8 @@ pre .k{color:#a5b4fc}pre .s{color:#86efac}
 .btn:hover{filter:brightness(.97)}
 .btn.primary{color:#fff;background:var(--accent);border-color:var(--accent)}
 .grid.four{grid-template-columns:repeat(4,1fr)}
-.price{font-size:28px;font-weight:700;color:var(--text);margin:4px 0 8px}
-.price small{font-size:14px;font-weight:400;color:var(--muted)}
+.card .price{font-size:28px;font-weight:700;color:var(--text);margin:4px 0 8px}
+.card .price small{font-size:14px;font-weight:400;color:var(--muted)}
 footer{border-top:1px solid var(--border);padding:28px 0 40px;color:var(--muted);font-size:14px}
 footer .links{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px}
 footer .links a{color:var(--muted)}

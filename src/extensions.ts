@@ -138,7 +138,7 @@ export interface LandingExtras {
   actions?: FooterLink[];
   /**
    * Sections after the built-in ones. They can use the page's classes:
-   * section, h2, .sub, .grid (.grid.four for four columns), .card, .price, .actions, .btn (.btn.primary).
+   * section, h2, .sub, .grid (.grid.four for four columns), .card, .price (inside a .card), .actions, .btn (.btn.primary).
    */
   sections?: SafeHtml;
   /** Links in the footer. */
