@@ -83,6 +83,7 @@ footer .links{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px}
 footer .links a{color:var(--muted)}
 .brand,.nav a,.whats-new{white-space:nowrap}
 @media (max-width:480px){.wrap{padding:0 16px}.changelog-link{display:none}.nav{gap:12px}.brand{font-size:15px}.whats-new{padding:6px 12px}}
+@media (max-width:600px){.top{flex-wrap:wrap;gap:12px 16px;padding:16px 0}.nav{margin-left:auto;flex-wrap:wrap;justify-content:flex-end;row-gap:8px}}
 @media (max-width:860px){.hero{grid-template-columns:1fr;gap:40px;padding:32px 0 56px}.grid,.grid.four,.steps{grid-template-columns:1fr}.trust{grid-template-columns:1fr}}`;
 
 const STYLE_HASH = `'sha256-${createHash("sha256").update(CSS).digest("base64")}'`;
