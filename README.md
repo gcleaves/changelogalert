@@ -2,7 +2,7 @@
 
 A self-hosted alternative to Beamer and Changerawr: write product updates in a dashboard and tell your users about them with an embeddable in-app widget.
 
-Open source under the AGPL (the widget is MIT). A hosted version is coming at [changelogalert.com](https://changelogalert.com).
+Open source under the AGPL (the widget is MIT). Don't want to run a server? The hosted version at [changelogalert.com](https://changelogalert.com) is free for one project, with [paid plans](https://changelogalert.com/pricing) for more.
 
 - **Multi-project.** One server hosts the changelogs for all your apps, each with its own key, allowed origins, theme, text and custom CSS.
 - **Five widget variants.** Floating launcher, a badge on your own button, toast, top banner, and an inline feed for a `/changelog` page.
