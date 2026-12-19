@@ -131,7 +131,7 @@ export function tenantMcpRoutes(d: TenantDeps): Router {
     express.json({ limit: "256kb" })(req, res, async (parseErr?: unknown) => {
       if (parseErr) return rpcError(res, 400, "The request body is not valid JSON.");
       const server = buildMcpServer({
-        admin: principal.admin, canWrite: principal.canWrite, projects: repos.projects, collections: repos.collections, entries: repos.entries, limits: repos.limits,
+        admin: principal.admin, access: principal.access, projects: repos.projects, collections: repos.collections, entries: repos.entries, limits: repos.limits,
         publicUrl: d.publicUrl, dashboardUrl: `${d.publicUrl}${prefix}`,
         onToolCall: (tool, ok) => console.info(`[mcp] ${slug}: ${principal.admin.email} (${principal.via}) ${tool}${ok ? "" : " failed"}`),
       });

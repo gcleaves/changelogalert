@@ -21,6 +21,10 @@ export interface Entry {
   notified_at: number | null;
   /** Who it's for (JSON rules on the host's user attributes); null: everyone. */
   audience: string | null;
+  /** Where it came from, such as a pull request's URL; unique in its project. */
+  external_ref: string | null;
+  /** The release it ships in, such as "v2.4", to publish with the release. */
+  release: string | null;
 }
 export interface EntryWithStats extends Entry {
   seen_count: number; opened_count: number; clicked_count: number;
@@ -61,6 +65,8 @@ export interface EntryInput {
   expires_at?: number | null;
   /** null: everyone. Text: as stored (an Entry spread into an update keeps its audience). */
   audience?: Audience | string | null;
+  external_ref?: string | null;
+  release?: string | null;
 }
 
 const flag = (v: boolean | 0 | 1 | undefined) => (v ? 1 : 0);
@@ -105,11 +111,11 @@ export class EntryRepo {
     const now = Date.now();
     const r = this.db.prepare(`
       INSERT INTO entries (project_id, title, summary, body_md, body_html, category, status, published_at, quiet,
-        cta_label, cta_url, pinned, expires_at, audience, author_id, created_at, updated_at)
-      SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM projects WHERE id = ? AND tenant_id = ?`)
+        cta_label, cta_url, pinned, expires_at, audience, external_ref, release, author_id, created_at, updated_at)
+      SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM projects WHERE id = ? AND tenant_id = ?`)
       .run(e.title, e.summary, e.body_md, e.body_html, e.category, e.status, e.published_at, flag(e.quiet),
         e.cta_url ? e.cta_label ?? null : null, e.cta_url ?? null, flag(e.pinned), e.expires_at ?? null, storedAudience(e.audience),
-        authorId, now, now, projectId, this.tenantId);
+        e.external_ref || null, e.release || null, authorId, now, now, projectId, this.tenantId);
     if (Number(r.changes) !== 1) throw new Error(`Project ${projectId} is not one of this tenant's projects`);
     return Number(r.lastInsertRowid);
   }
@@ -122,11 +128,31 @@ export class EntryRepo {
     const audience = e.audience === undefined ? cur.audience : storedAudience(e.audience);
     this.db.prepare(`
       UPDATE entries SET title = ?, summary = ?, body_md = ?, body_html = ?, category = ?, status = ?,
-        published_at = ?, quiet = ?, cta_label = ?, cta_url = ?, pinned = ?, expires_at = ?, audience = ?, updated_at = ?
+        published_at = ?, quiet = ?, cta_label = ?, cta_url = ?, pinned = ?, expires_at = ?, audience = ?,
+        external_ref = ?, release = ?, updated_at = ?
       WHERE project_id = ? AND id = ? AND ${OWN_PROJECT}`)
       .run(e.title, e.summary, e.body_md, e.body_html, e.category, e.status, e.published_at, flag(keep("quiet")),
         ctaUrl ? keep("cta_label") ?? null : null, ctaUrl, flag(keep("pinned")), keep("expires_at") ?? null, audience,
-        Date.now(), projectId, id, this.tenantId);
+        keep("external_ref") || null, keep("release") || null, Date.now(), projectId, id, this.tenantId);
+  }
+
+  /** The entry with this reference (a pull request's URL, say), if there is one. */
+  byExternalRef(projectId: number, ref: string): Entry | undefined {
+    return this.db.prepare(`SELECT * FROM entries WHERE project_id = ? AND external_ref = ? AND ${OWN_PROJECT}`).get(projectId, ref, this.tenantId) as Entry | undefined;
+  }
+
+  /**
+   * Publishes a release's drafts, as when it's deployed: they go live now,
+   * except a draft dated in the past (backdated history), which keeps its
+   * date. Already published ones are left alone, so calling it again does
+   * nothing more.
+   */
+  publishRelease(projectId: number, release: string, now = Date.now()): BulkChanged[] {
+    return this.db.prepare(`
+      UPDATE entries SET status = 'published', updated_at = ?,
+        published_at = CASE WHEN published_at IS NOT NULL AND published_at <= ? THEN published_at ELSE ? END
+      WHERE status = 'draft' AND project_id = ? AND release = ? AND ${OWN_PROJECT} RETURNING id, title`)
+      .all(now, now, now, projectId, release, this.tenantId) as unknown as BulkChanged[];
   }
 
   /**
@@ -180,8 +206,12 @@ export class EntryRepo {
     const sorted = [...items].sort((a, b) => (a.published_at ?? Infinity) - (b.published_at ?? Infinity));
     // Imports are history: they never trigger publish notifications.
     const notified = this.db.prepare("UPDATE entries SET notified_at = ? WHERE id = ?");
+    // A reference already in the project (or twice in the file) is dropped: the update is still imported.
+    const refs = new Set((this.db.prepare("SELECT external_ref FROM entries WHERE project_id = ? AND external_ref IS NOT NULL").all(projectId) as { external_ref: string }[]).map((r) => r.external_ref));
     return transaction(this.db, () => {
-      for (const e of sorted) {
+      for (const item of sorted) {
+        const e = item.external_ref && refs.has(item.external_ref) ? { ...item, external_ref: null } : item;
+        if (e.external_ref) refs.add(e.external_ref);
         const id = this.create(projectId, authorId, e);
         notified.run(Date.now(), id);
         if (e.translations && Object.keys(e.translations).length) this.setTranslations(projectId, id, e.translations);

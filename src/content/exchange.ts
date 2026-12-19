@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CATEGORIES, type Category } from "./style.js";
 import { plainText } from "./markdown.js";
-import { entryProblems, extraProblems } from "./validate.js";
+import { entryProblems, extraProblems, MAX_EXTERNAL_REF, RELEASE_RE, RELEASE_RULE } from "./validate.js";
 import type { Entry, Translation, TranslationInput } from "../repo/entries.js";
 import { normalizeLocale } from "./i18n.js";
 import { cleanTranslation, translationInput, translationProblems } from "./translations.js";
@@ -37,6 +37,10 @@ export interface ExportedUpdate {
   audience?: ReturnType<typeof audienceForApi>;
   /** By language tag. Empty summary or description: the original's. */
   translations?: Record<string, ExportedTranslation>;
+  /** Where it came from, such as a pull request's URL. */
+  external_ref?: string;
+  /** The release it ships in. */
+  release?: string;
 }
 
 export interface ExportedTranslation { title: string; summary: string; body_markdown: string; button_text?: string }
@@ -68,6 +72,8 @@ export function exportFile(project: { name: string; slug: string }, entries: Ent
       ...(e.expires_at ? { ends_at: new Date(e.expires_at).toISOString() } : {}),
       ...(e.cta_url ? { cta: { label: e.cta_label ?? "", url: e.cta_url } } : {}),
       ...audienceField(e.audience),
+      ...(e.external_ref ? { external_ref: e.external_ref } : {}),
+      ...(e.release ? { release: e.release } : {}),
       ...translationsField(translations(e.id)),
     })),
   };
@@ -105,6 +111,8 @@ const UpdateSchema = z.object({
   ends_at: z.iso.datetime({ offset: true }).nullable().default(null),
   cta: z.object({ label: z.string().max(1000).default(""), url: z.string().max(10_000) }).nullable().default(null),
   audience: z.unknown().optional(),
+  external_ref: z.string().trim().max(MAX_EXTERNAL_REF).nullable().default(null),
+  release: z.string().trim().max(60).nullable().default(null),
   translations: z.record(z.string().max(35), z.object({
     title: z.string().max(10_000).default(""),
     summary: z.string().max(10_000).default(""),
@@ -140,6 +148,8 @@ export interface ImportedUpdate {
   status: "draft" | "published"; published_at: number | null; quiet: boolean;
   pinned: boolean; expires_at: number | null; cta_label: string | null; cta_url: string | null;
   audience: Audience | null;
+  external_ref: string | null;
+  release: string | null;
   /** By language tag; kept even for languages the project doesn't have (yet). */
   translations: Record<string, TranslationInput>;
 }
@@ -170,6 +180,7 @@ export function parseImport(raw: unknown): { updates: ImportedUpdate[]; errors: 
     const expires_at = u.data.ends_at === null ? null : Date.parse(u.data.ends_at);
     const cta_label = plainText(u.data.cta?.label ?? ""), cta_url = (u.data.cta?.url ?? "").trim();
     for (const p of extraProblems({ ctaLabel: cta_label, ctaUrl: cta_url, publishedAt: published_at, expiresAt: expires_at })) errors.push(`${name}: ${p}`);
+    if (u.data.release && !RELEASE_RE.test(u.data.release)) errors.push(`${name}: ${RELEASE_RULE}`);
     const audience = parseAudience(u.data.audience);
     for (const p of audience.errors) errors.push(`${name}: ${p}`);
     const translations: Record<string, TranslationInput> = {};
@@ -186,6 +197,7 @@ export function parseImport(raw: unknown): { updates: ImportedUpdate[]; errors: 
       title, summary, body_md, category: u.data.category, status: u.data.status, quiet: u.data.quiet,
       pinned: u.data.pinned, expires_at, cta_label: cta_url ? cta_label || null : null, cta_url: cta_url || null,
       published_at, audience: audience.audience, translations,
+      external_ref: u.data.external_ref || null, release: u.data.release || null,
     });
   });
   return errors.length ? { updates: [], errors } : { updates, errors };

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createRemoteJWKSet, customFetch, decodeProtectedHeader, jwtVerify, type JWTPayload } from "jose";
 import type { Admin } from "../repo/admins.js";
 import type { TenantRepos } from "../repo/index.js";
-import { TOKEN_PREFIX, type ApiTokenRepo } from "../repo/apiTokens.js";
+import { TOKEN_PREFIX, type ApiTokenRepo, type TokenScope } from "../repo/apiTokens.js";
 import type { Tenant } from "../repo/tenants.js";
 import { clientRoles, identityFromClaims, OidcLoginError, type Oidc, type OidcIdentity } from "./oidc.js";
 import { provisionOidcAdmin } from "./provision.js";
@@ -11,7 +11,8 @@ import { admitMember, claimMatches, emailVerified, type TenantOidcSettings } fro
 /** Who is calling the MCP endpoint, and what they may do. */
 export interface McpPrincipal {
   admin: Admin;
-  canWrite: boolean;
+  /** What the caller may do: an API token's scope; sign-ins act fully as the admin. */
+  access: TokenScope;
   /** For logs: "token 12", "keycloak" or the tenant's provider label. */
   via: string;
 }
@@ -88,7 +89,7 @@ export function createMcpAuth(d: Deps) {
     const t = d.apiTokens.resolve(token, at.repos.tenant.id);
     const admin = t && at.repos.admins.byId(t.admin_id);
     if (!t || !admin || admin.disabled_at !== null) throw new McpAuthError("The API token is unknown, revoked or expired.", 401, "invalid_token");
-    return { admin, canWrite: t.scope === "write", via: `token ${t.id}` };
+    return { admin, access: t.scope, via: `token ${t.id}` };
   }
 
   async function fromKeycloak(token: string, at: McpTenant): Promise<McpPrincipal> {
@@ -126,7 +127,7 @@ export function createMcpAuth(d: Deps) {
       throw new McpAuthError("The access token is not meant for this server.", 401, "invalid_token");
     }
     try {
-      return { admin: provisionOidcAdmin(at.repos.admins, identity, at.repos.limits), canWrite: true, via: "keycloak" };
+      return { admin: provisionOidcAdmin(at.repos.admins, identity, at.repos.limits), access: "write", via: "keycloak" };
     } catch (err) {
       // A disabled admin, or an email that can't be linked.
       if (err instanceof OidcLoginError) throw new McpAuthError(err.message, 403, "insufficient_scope");
@@ -250,7 +251,7 @@ export function createMcpAuth(d: Deps) {
     }
     try {
       // The tenant's membership rules, as at sign-in (a disabled admin is refused here too).
-      return { admin: admitMember(at.repos.admins, p.settings, hit.identity, hit.claimOk, at.repos.limits), canWrite: true, via: p.settings.label };
+      return { admin: admitMember(at.repos.admins, p.settings, hit.identity, hit.claimOk, at.repos.limits), access: "write", via: p.settings.label };
     } catch (err) {
       if (err instanceof OidcLoginError) throw new McpAuthError(err.message, 403, "insufficient_scope");
       throw err;
@@ -269,7 +270,18 @@ export function createMcpAuth(d: Deps) {
     throw new McpAuthError("The API token is unknown, revoked or expired.", 401, "invalid_token");
   }
 
-  return { authenticate };
+  /**
+   * Checks an Authorization header that must hold an API token, as the REST
+   * API needs: sign-in tokens are made for the MCP endpoint only.
+   */
+  function apiToken(authorization: string | undefined, at: McpTenant): McpPrincipal {
+    const m = /^Bearer[ ]+(\S{1,4096})$/.exec(authorization?.trim() ?? "");
+    if (!m) throw new McpAuthError("Send an API token from the dashboard's Account page as \"Authorization: Bearer <token>\".", 401);
+    if (!m[1]!.startsWith(TOKEN_PREFIX)) throw new McpAuthError("The REST API takes API tokens only (they start with " + TOKEN_PREFIX + ").", 401, "invalid_token");
+    return fromApiToken(m[1]!, at);
+  }
+
+  return { authenticate, apiToken };
 }
 
 export type McpAuth = ReturnType<typeof createMcpAuth>;

@@ -125,6 +125,8 @@ form.inline { display: inline; }
 .md-preview { padding: 14px; min-height: 320px; }
 .entry-body img { max-width: 100%; }
 .actions-col { display: flex; flex-direction: column; gap: 8px; }
+.releases { margin-bottom: 14px; }
+.releases .row { gap: 8px; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .bulk-bar [data-bulk-count] { margin-right: auto; }
 .table .check { width: 1%; padding-right: 0; }
