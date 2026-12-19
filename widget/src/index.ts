@@ -58,6 +58,7 @@ function init(opts: Options): PublicWidget | null {
     markAllRead: () => later((w) => w.markAllRead()),
     identify: async (u) => later((w) => void w.identify(u)),
     setLocale: async (l) => later((w) => void w.setLocale(l)),
+    setColorScheme: (s) => later((w) => w.setColorScheme(s)),
     on: (ev, fn) => { let off = () => {}; later((w) => { off = w.on(ev, fn); }); return () => off(); },
     destroy: () => later((w) => w.destroy()),
     setTheme: (t) => later((w) => w.setTheme(t)),
@@ -99,6 +100,7 @@ function fromScriptTags(): void {
       locale: d.locale,
       position: d.position as Options["position"],
       unreadStyle: d.unreadStyle === "dot" || d.unreadStyle === "count" ? d.unreadStyle : undefined,
+      colorScheme: d.colorScheme === "light" || d.colorScheme === "dark" || d.colorScheme === "auto" ? d.colorScheme : undefined,
     });
   });
 }

@@ -155,6 +155,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--cla-accent); ou
 .cla-toast .cla-entry.cla-unread { background: none; }
 .cla-toast .cla-entry.cla-unread::before { display: none; }
 .cla-toast-close { position: absolute; top: 8px; right: 8px; }
+/* Clear of the close button. */
+.cla-toast .cla-pin { margin-right: 26px; }
 .cla-actions { display: flex; gap: 8px; align-items: center; padding: 0 16px 14px; }
 .cla-btn {
   border: 1px solid var(--cla-border); background: var(--cla-bg); border-radius: calc(var(--cla-radius) * .6);
