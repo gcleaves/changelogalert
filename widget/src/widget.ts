@@ -222,6 +222,11 @@ export class Widget implements PublicWidget {
     await this.refresh();
   }
 
+  setColorScheme(scheme: Theme["colorScheme"] | null): void {
+    this.opts.colorScheme = scheme === "light" || scheme === "dark" || scheme === "auto" ? scheme : undefined;
+    this.applyThemeStyles();
+  }
+
   async setLocale(locale: string | null): Promise<void> {
     this.api.setLocale(locale ?? undefined);
     await this.refresh();
@@ -275,7 +280,7 @@ export class Widget implements PublicWidget {
 
   private applyThemeStyles(): void {
     if (!this.theme) return;
-    const theme = themeCss(this.theme);
+    const theme = themeCss(this.opts.colorScheme ? { ...this.theme, colorScheme: this.opts.colorScheme } : this.theme);
     // Custom CSS is only ever handed to the CSS parser, never to an HTML parser.
     if (this.sheets.theme && this.sheets.custom) {
       this.sheets.theme.replaceSync(theme);

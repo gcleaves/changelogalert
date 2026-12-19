@@ -87,6 +87,8 @@ export interface Options {
   position?: Theme["position"];
   /** Overrides the project's unread indicator setting. */
   unreadStyle?: Theme["unreadStyle"];
+  /** Overrides the project's light, dark or auto setting, e.g. to follow your app's own dark mode. */
+  colorScheme?: Theme["colorScheme"];
   onReady?: (w: PublicWidget) => void;
   onUnreadChange?: (count: number) => void;
   /** Dashboard preview: fetch from a same-origin admin endpoint and never record views. */
@@ -105,6 +107,8 @@ export interface PublicWidget {
   identify(user: UserIdentity | null): Promise<void>;
   /** Shows another language (null: as without the locale option), e.g. when the app's language changes. */
   setLocale(locale: string | null): Promise<void>;
+  /** Light, dark or auto, e.g. when your app's dark mode changes (null: the project's setting). */
+  setColorScheme(scheme: Theme["colorScheme"] | null): void;
   on(event: WidgetEvent, fn: (detail?: unknown) => void): () => void;
   destroy(): void;
   /** Preview helpers used by the dashboard. */

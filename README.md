@@ -135,7 +135,7 @@ The seed's sign-in details are at the top of `src/cli/seed.ts` (set `SEED_ADMIN_
 | `banner` | Thin top bar with the newest unseen update and a "+N" count of the others. **View** opens a modal that pages through the unseen updates (previous/next or the arrow keys); **All updates** in the modal opens the full list | optional: an element that opens the full list, e.g. `#whats-new` |
 | `inline` | Full feed rendered into a container (e.g. a `/changelog` page) | yes, e.g. `#changelog` |
 
-Other attributes: `data-locale` (the language to show, such as `es`; see [Languages](#languages)), `data-position` (`bottom-right`, `bottom-left`, `top-right`, `top-left`), `data-unread-style` (`count` or `dot`, overriding the project's setting; `unreadStyle` in JavaScript), `data-user-id` and `data-user-hash` (for server-rendered pages), `data-user-attributes` and `data-user-attributes-hash` (the user's attributes, as JSON text, and its signature; `data-attributes` for visitors you haven't identified), and `data-api` (server URL, if it differs from where `widget.js` is served).
+Other attributes: `data-locale` (the language to show, such as `es`; see [Languages](#languages)), `data-position` (`bottom-right`, `bottom-left`, `top-right`, `top-left`), `data-unread-style` (`count` or `dot`, overriding the project's setting; `unreadStyle` in JavaScript), `data-color-scheme` (`light`, `dark` or `auto`, overriding the project's setting; `colorScheme` in JavaScript), `data-user-id` and `data-user-hash` (for server-rendered pages), `data-user-attributes` and `data-user-attributes-hash` (the user's attributes, as JSON text, and its signature; `data-attributes` for visitors you haven't identified), and `data-api` (server URL, if it differs from where `widget.js` is served).
 
 ### JavaScript API
 
@@ -165,6 +165,7 @@ w.markAllRead();
 await w.refresh();          // re-fetch (also happens every 5 min and when the tab regains focus)
 await w.identify({ id, hash }); // switch user after login; identify(null) to go anonymous
 await w.setLocale("fr");    // show another of the project's languages; setLocale(null) to pick from the page again
+w.setColorScheme("dark");   // follow your app's dark mode; setColorScheme(null) for the project's setting
 const off = w.on("unread", (n) => {}); // events: ready, unread, open, close, entry:open, entry:click, error
 w.destroy();
 ```
