@@ -14,6 +14,7 @@ import { PublicCollectionRepo } from "./repo/collections.js";
 import { TenantRepo, type Tenant } from "./repo/tenants.js";
 import { adminRoutes } from "./routes/admin.js";
 import { mcpGlobalRoutes, tenantMcpRoutes } from "./routes/mcp.js";
+import { restApiRoutes } from "./routes/restApi.js";
 import { platformRoutes, PLATFORM_SESSION_IDLE_MS, PLATFORM_SESSION_MAX_MS } from "./routes/platform.js";
 import { PlatformSessionRepo } from "./repo/platform.js";
 import { widgetApi } from "./routes/widgetApi.js";
@@ -249,6 +250,7 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
   // Public changelog pages: no session, no dashboard headers.
   tenantRouter.use(publicPageRoutes({ feed, publicUrl: config.publicUrl, prefix: prefixOf, footerLinks: ext.publicPage?.footerLinks }));
   tenantRouter.use(tenantMcpRoutes({ auth: mcpAuth, publicUrl: config.publicUrl, selfOrigin, authorizationServer, prefix: prefixOf }));
+  if (config.mcp.apiTokens) tenantRouter.use(restApiRoutes({ auth: mcpAuth, publicUrl: config.publicUrl, prefix: prefixOf }));
   tenantRouter.use(adminHeaders(config.secureCookies, formActionOrigins), adminRoutes({
     sessions, feed, apiTokens, auth, publicUrl: config.publicUrl, setup, signIn, allowPrivateIssuers: config.tenantOidcAllowPrivate,
     whatsNewProject, mcp: { apiTokens: config.mcp.apiTokens, oauth: !!mcpOauth }, outbox, prefix: prefixOf, notifier,

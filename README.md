@@ -14,6 +14,7 @@ Open source under the AGPL (the widget is MIT). Don't want to run a server? The 
 - **Sign-in your way.** Each tenant signs in with email and password, or its own Google, Microsoft Entra, Keycloak or other OpenID Connect provider, with rules for who may join. The server's own Keycloak (a client role) signs in the default tenant and the operators.
 - **Built with security in mind.** Layered XSS defences, CSRF protection, a strict CSP, per-project CORS, HMAC identity verification and rate limiting. See [Security model](#security-model).
 - **MCP server for AI assistants.** Claude and other MCP clients can draft, publish and edit changes and tune project settings at `/mcp`, signing in with Keycloak, the tenant's own provider or a dashboard API token. See [docs/mcp.md](docs/mcp.md).
+- **Built for development workflows.** A REST API for CI and scripts ([docs/api.md](docs/api.md)), drafts-only API tokens for AI agents (they can draft but never publish), a reference on each update (the pull request it came from, so re-runs don't duplicate it) and releases: tag drafts with the release they ship in and publish them together when it's deployed.
 - **Ready to deploy.** Docker Compose behind Nginx Proxy Manager and Cloudflare, nightly encrypted backups to S3 with restic, and CI that deploys to your VPS. See [docs/deploy.md](docs/deploy.md).
 
 **New here?** [docs/getting-started.md](docs/getting-started.md) takes you from a new project to your first update in your app.
@@ -314,7 +315,7 @@ Custom CSS is applied after the theme, inside the shadow root. Your app's CSS ca
 
 **Tenants.** All tenants share one origin, so browsers send every tenant's cookies to every URL. Each tenant has its own cookie names (`__Host-cla_sid_<tenant id>`), and the server only accepts a session, CSRF token, API token or sign-in round trip in the tenant it was issued for. Repositories are built per request for the tenant in the URL, and every query is limited to that tenant, so a handler can't reach another tenant's rows even with another tenant's ids. Only the widget API works across tenants, because a project's public key identifies it on its own. The workspace finder at `/login` remembers the last tenant a browser signed in to in a cookie holding only its id (`__Host-cla_ws`, 400 days, kept after signing out); it's no credential, only which sign-in page to offer, and a browser that never signed in is shown no tenant. `test/tenancy.test.ts` checks all of this, and crawls the dashboard to check that every link stays inside its tenant. Keycloak configured in the environment signs in the default tenant only; otherwise anyone holding the role could become an admin of every tenant.
 
-**MCP endpoint.** `/<tenant>/mcp` takes a bearer token on every request and never reads cookies, so another site can't ride a dashboard session through it. Cross-site browser requests are refused and no CORS headers are sent. API tokens are 256-bit random values; only their SHA-256 is stored. They are read-only or read & write, they expire, and they're revoked with their admin. Keycloak tokens must be access tokens signed by the realm, issued to a client in `MCP_OAUTH_CLIENTS`, with this app's client in `aud` and the admin role. A tenant on its own provider can list assistant clients; their access tokens are checked the same way against that provider (Google's opaque tokens through Google's tokeninfo, which says which client a token belongs to), and the tenant's membership rules decide. Tools apply the dashboard's validation and sanitizing, and can't delete projects, rotate keys, reveal the identity secret or manage admins. Details in [docs/mcp.md](docs/mcp.md).
+**MCP endpoint.** `/<tenant>/mcp` takes a bearer token on every request and never reads cookies, so another site can't ride a dashboard session through it. Cross-site browser requests are refused and no CORS headers are sent. API tokens are 256-bit random values; only their SHA-256 is stored. They are read only, drafts only (create and edit drafts, nothing else) or read & write, they expire, and they're revoked with their admin. The REST API at `/<tenant>/api/v1` takes API tokens only, with the same rules. Keycloak tokens must be access tokens signed by the realm, issued to a client in `MCP_OAUTH_CLIENTS`, with this app's client in `aud` and the admin role. A tenant on its own provider can list assistant clients; their access tokens are checked the same way against that provider (Google's opaque tokens through Google's tokeninfo, which says which client a token belongs to), and the tenant's membership rules decide. Tools apply the dashboard's validation and sanitizing, and can't delete projects, rotate keys, reveal the identity secret or manage admins. Details in [docs/mcp.md](docs/mcp.md).
 
 **CSRF.** Every state-changing dashboard request must pass three checks: `SameSite=Strict` cookies, a `Sec-Fetch-Site` / `Origin` / `Referer` same-origin check, and a session-bound synchronizer token. Before login, the login and setup forms use a double-submit cookie instead.
 
@@ -353,6 +354,7 @@ src/
   routes/admin.ts                       dashboard
   routes/platform.ts                    operator console (/platform): tenants, break-glass, audit log across tenants
   routes/mcp.ts, mcp/server.ts          MCP endpoint and its tools
+  routes/restApi.ts                     REST API for CI and scripts (runs the MCP tools)
   views/                                auto-escaping templates and pages
   cli/                                  create-admin (also re-enables), sign-in-method (break-glass), seed, backup (snapshot / row counts for the deploy scripts)
 widget/src/                             embeddable widget (Shadow DOM, sanitizer, variants)
@@ -363,6 +365,7 @@ compose.yaml                            quick start on localhost (docker compose
 deploy/                                 production compose, env examples, backup/restore scripts
 docs/deploy.md                          VPS deployment, Keycloak, backups, CI
 docs/mcp.md                             connecting Claude and other MCP clients
+docs/api.md                             the REST API, with GitHub Actions examples
 .github/workflows/ci.yml                tests, image check, deploy to the VPS
 .github/workflows/release.yml           Docker image on ghcr.io and release notes for each vX.Y.Z tag
 ```

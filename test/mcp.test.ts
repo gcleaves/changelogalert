@@ -68,7 +68,7 @@ test("mcp: a token works with the official MCP client over real HTTP", async () 
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((x) => x.name).sort(), [
       "create_change", "create_project", "delete_change", "get_change", "get_project", "list_changes", "list_collections",
-      "list_projects", "publish_change", "show_change_again", "unpublish_change", "update_change", "update_project",
+      "list_projects", "publish_change", "publish_release", "show_change_again", "unpublish_change", "update_change", "update_project",
     ]);
     assert.equal(tools.find((x) => x.name === "delete_change")!.annotations?.destructiveHint, true);
     assert.equal(tools.find((x) => x.name === "list_changes")!.annotations?.readOnlyHint, true);

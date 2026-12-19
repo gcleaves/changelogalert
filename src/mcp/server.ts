@@ -4,8 +4,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { plainText, renderMarkdown } from "../content/markdown.js";
 import { CATEGORIES, CATEGORY_CASES, UNREAD_CORNERS, UNREAD_RINGS, UNREAD_SIZES, UNREAD_STYLES, CATEGORY_SHAPES, CATEGORY_STYLES, LabelsSchema, POSITIONS, SCHEMES, ThemeSchema, validateCustomCss } from "../content/style.js";
-import { entryProblems, extraProblems, LIMITS, NameSchema, parseOrigins, SlugSchema } from "../content/validate.js";
+import { entryProblems, extraProblems, LIMITS, MAX_EXTERNAL_REF, NameSchema, parseOrigins, RELEASE_RE, RELEASE_RULE, SlugSchema } from "../content/validate.js";
 import type { Admin } from "../repo/admins.js";
+import type { TokenScope } from "../repo/apiTokens.js";
 import type { Entry, EntryRepo } from "../repo/entries.js";
 import type { Project, ProjectRepo } from "../repo/projects.js";
 import type { CollectionRepo } from "../repo/collections.js";
@@ -15,8 +16,11 @@ import { AUDIENCE_LIMITS, audienceForApi, audienceJson, OPS, parseAudience, read
 
 export interface McpContext {
   admin: Admin;
-  /** False for read-only API tokens: write tools aren't offered at all. */
-  canWrite: boolean;
+  /**
+   * read: only the read tools are offered. draft: also creating and editing
+   * drafts, never publishing (for AI agents and CI). write: everything.
+   */
+  access: TokenScope;
   projects: ProjectRepo;
   collections: CollectionRepo;
   entries: EntryRepo;
@@ -36,10 +40,32 @@ const INSTRUCTIONS = `Changelog Alert publishes product updates ("changes") to i
 - Write the description in Markdown. Raw HTML is shown as text, and images must be https URLs.
 - A change can have an audience: rules on the attributes the host app sends about its users (plan, role, locale…). Then only matching users see it, and it never appears on the public page, in RSS or in webhook notifications. Without one, everyone sees it.
 - A project can have other languages (get_project shows them). A change can then have translations; list_changes shows which are missing. Users whose language has none see the original.
+- To avoid duplicates, give a change made from a pull request or issue its URL as external_ref: creating a second change with the same external_ref returns the first. list_changes can look one up by it.
+- A change can name the release it ships in (release, e.g. v2.4). publish_release publishes a release's drafts together once it's deployed.
 - Deleting projects, rotating keys and managing admins are only possible in the dashboard.`;
+const DRAFT_ONLY = `
+- This connection can only create and edit drafts. It can't publish, change published changes or edit projects: a person reviews and publishes the drafts in the dashboard.`;
 
-/** A tool's failure, reported to the model rather than as a protocol error. */
-class ToolError extends Error {}
+/**
+ * A tool's failure, reported to the model rather than as a protocol error.
+ * `status` is what the REST API answers with it.
+ */
+export class ToolError extends Error {
+  constructor(message: string, readonly status: 400 | 403 | 404 | 409 | 422 = 422) {
+    super(message);
+  }
+}
+
+/** One MCP tool, as the REST API calls it. */
+export interface Operation {
+  shape: z.ZodRawShape;
+  run: (args: Record<string, unknown>) => unknown;
+}
+
+export const ReleaseName = z.string().trim().regex(RELEASE_RE, RELEASE_RULE)
+  .describe("The release it ships in, e.g. v2.4.0 or 2026-12-19. publish_release publishes a release's drafts together once it's deployed.");
+const ExternalRef = z.string().trim().min(1).max(MAX_EXTERNAL_REF)
+  .describe("Where it comes from: the pull request or issue URL, or another id. Unique in the project.");
 
 const ProjectRef = z.string().min(1).max(60).describe("Project id or slug, from list_projects.");
 const LanguageTag = z.string().max(35);
@@ -111,17 +137,28 @@ function statusOf(e: Pick<Entry, "status" | "published_at">, now = Date.now()): 
 }
 
 export function buildMcpServer(c: McpContext): McpServer {
-  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  return build(c).server;
+}
+
+/** The tools this caller may use, by name, for the REST API. */
+export function buildOperations(c: McpContext): Map<string, Operation> {
+  return build(c).ops;
+}
+
+function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> } {
+  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.0" }, { instructions: INSTRUCTIONS + (c.access === "draft" ? DRAFT_ONLY : "") });
+  const ops = new Map<string, Operation>();
+  const done = () => ({ server, ops });
   const dashboard = (path: string) => `${c.dashboardUrl}${path}`;
 
   const project = (ref: string): Project => {
     const p = /^\d{1,12}$/.test(ref) ? c.projects.byId(Number(ref)) : c.projects.bySlug(ref.trim().toLowerCase());
-    if (!p) throw new ToolError(`No project "${ref}". Call list_projects to see the projects.`);
+    if (!p) throw new ToolError(`No project "${ref}". Call list_projects to see the projects.`, 404);
     return p;
   };
   const change = (p: Project, id: number): Entry => {
     const e = c.entries.byId(p.id, id);
-    if (!e) throw new ToolError(`Project ${p.slug} has no change ${id}. Call list_changes to see its changes.`);
+    if (!e) throw new ToolError(`Project ${p.slug} has no change ${id}. Call list_changes to see its changes.`, 404);
     return e;
   };
 
@@ -142,6 +179,8 @@ export function buildMcpServer(c: McpContext): McpServer {
     ...(e.pinned ? { pinned: true } : {}),
     ...(e.expires_at ? { ends_at: iso(e.expires_at) } : {}),
     ...(e.cta_url ? { button: { text: e.cta_label ?? "", link: e.cta_url } } : {}),
+    ...(e.external_ref ? { external_ref: e.external_ref } : {}),
+    ...(e.release ? { release: e.release } : {}),
     ...(e.audience ? { audience: (() => { const a = readAudience(e.audience); return a === "invalid" ? "unreadable: shown to no one" : audienceForApi(a); })() } : {}),
     ...(e.seen_count !== undefined ? { seen_by: e.seen_count, opened_by: e.opened_count } : {}),
     ...(e.clicked_count !== undefined && e.cta_url ? { clicked_by: e.clicked_count } : {}),
@@ -207,6 +246,7 @@ export function buildMcpServer(c: McpContext): McpServer {
   type Annotations = { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
   /** Registers a tool whose handler returns JSON, turning ToolError into an error result. */
   const tool = <S extends z.ZodRawShape>(name: string, title: string, description: string, shape: S, annotations: Annotations, run: (args: z.infer<z.ZodObject<S>>) => unknown) => {
+    ops.set(name, { shape, run: run as Operation["run"] });
     server.registerTool(name, { title, description, inputSchema: shape, annotations: { title, openWorldHint: false, ...annotations } }, (async (args: z.infer<z.ZodObject<S>>): Promise<CallToolResult> => {
       try {
         const out = run(args);
@@ -234,12 +274,15 @@ export function buildMcpServer(c: McpContext): McpServer {
     {
       project: ProjectRef,
       status: z.enum(["all", "draft", "scheduled", "published"]).default("all").describe("Only changes with this status."),
+      external_ref: ExternalRef.optional().describe("Only the change with this external_ref, e.g. a pull request's URL."),
+      release: ReleaseName.optional().describe("Only changes of this release."),
       limit: z.number().int().min(1).max(200).default(50),
     },
     { readOnlyHint: true },
-    ({ project: ref, status, limit }) => {
+    ({ project: ref, status, external_ref, release, limit }) => {
       const p = project(ref);
-      const all = c.entries.listForAdmin(p.id).filter((e) => status === "all" || statusOf(e) === status);
+      const all = c.entries.listForAdmin(p.id).filter((e) => (status === "all" || statusOf(e) === status)
+        && (external_ref === undefined || e.external_ref === external_ref) && (release === undefined || e.release === release));
       return { project: p.slug, total: all.length, changes: all.slice(0, limit).map((e) => changeSummary(p, e)) };
     });
 
@@ -259,7 +302,8 @@ export function buildMcpServer(c: McpContext): McpServer {
     { project: ProjectRef, change_id: ChangeId }, { readOnlyHint: true },
     ({ project: ref, change_id }) => { const p = project(ref); return changeDetail(p, change(p, change_id)); });
 
-  if (!c.canWrite) return server;
+  if (c.access === "read") return done();
+  const draftOnly = c.access === "draft";
 
   /* ------------------------------------------------------------ write -- */
 
@@ -303,10 +347,17 @@ export function buildMcpServer(c: McpContext): McpServer {
       show_as_new: z.boolean().default(true).describe("false for a past change added after the fact: it's listed at its date (use a past publish_at) but never counts as unread or pops up as new."),
       ...EXTRAS,
       translations: TranslationsInput.optional(),
+      external_ref: ExternalRef.optional().describe("Where it comes from: the pull request or issue URL, or another id. If a change of this project already has it, that change is returned (already_existed: true) and nothing is created."),
+      release: ReleaseName.optional(),
     },
     { readOnlyHint: false, destructiveHint: false },
     (a) => {
       const p = project(a.project);
+      if (draftOnly && (a.publish || a.publish_at)) throw new ToolError("This connection can only save drafts: leave publish and publish_at out. A person publishes it from the dashboard.", 403);
+      if (a.external_ref) {
+        const existing = c.entries.byExternalRef(p.id, a.external_ref);
+        if (existing) return { ...changeDetail(p, existing), already_existed: true };
+      }
       const title = plainText(a.title), summary = plainText(a.summary), body_md = a.body_markdown.replace(/\r\n/g, "\n");
       const errors = entryProblems(title, summary, body_md);
       if (errors.length) fail(errors);
@@ -316,12 +367,15 @@ export function buildMcpServer(c: McpContext): McpServer {
       const id = c.entries.create(p.id, c.admin.id, {
         title, summary, body_md, body_html: renderMarkdown(body_md), category: a.category,
         status: a.publish ? "published" : "draft", published_at, quiet: !a.show_as_new, pinned: a.pinned ?? false, ...x,
+        external_ref: a.external_ref ?? null, release: a.release ?? null,
       });
       saveTranslations(id);
       return changeDetail(p, change(p, id));
     });
 
-  tool("update_change", "Edit change", "Edits a change's text, translations, category, button, pin, end date, audience or whether it shows as new. Its status doesn't change: use publish_change or unpublish_change for that. A published change is updated in users' widgets straight away.",
+  tool("update_change", "Edit change", draftOnly
+    ? "Edits a draft's text, translations, category, button, pin, end date, audience, reference or release. This connection can't edit published or scheduled changes."
+    : "Edits a change's text, translations, category, button, pin, end date, audience, reference, release or whether it shows as new. Its status doesn't change: use publish_change or unpublish_change for that. A published change is updated in users' widgets straight away.",
     {
       project: ProjectRef,
       change_id: ChangeId,
@@ -332,11 +386,18 @@ export function buildMcpServer(c: McpContext): McpServer {
       show_as_new: z.boolean().optional().describe("false: never shown as new. true: shows as new to users who haven't seen it."),
       ...EXTRAS,
       translations: TranslationsInput.optional(),
+      external_ref: ExternalRef.nullable().optional().describe("Where it comes from, unique in the project. null clears it."),
+      release: ReleaseName.nullable().optional().describe("The release it ships in. null clears it."),
     },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     (a) => {
       const p = project(a.project);
       const e = change(p, a.change_id);
+      if (draftOnly && e.status !== "draft") throw new ToolError(`Change ${e.id} is ${statusOf(e)}: this connection can only edit drafts.`, 403);
+      if (a.external_ref) {
+        const other = c.entries.byExternalRef(p.id, a.external_ref);
+        if (other && other.id !== e.id) throw new ToolError(`Change ${other.id} already has this external_ref.`, 409);
+      }
       const title = a.title === undefined ? e.title : plainText(a.title);
       const summary = a.summary === undefined ? e.summary : plainText(a.summary);
       const body_md = a.body_markdown === undefined ? e.body_md : a.body_markdown.replace(/\r\n/g, "\n");
@@ -347,11 +408,14 @@ export function buildMcpServer(c: McpContext): McpServer {
       c.entries.update(p.id, e.id, {
         title, summary, body_md, body_html: renderMarkdown(body_md), category: a.category ?? e.category,
         status: e.status, published_at: e.published_at, quiet: a.show_as_new === undefined ? undefined : !a.show_as_new,
-        pinned: a.pinned, ...x,
+        pinned: a.pinned, ...x, external_ref: a.external_ref, release: a.release,
       });
       saveTranslations(e.id);
       return changeDetail(p, change(p, e.id));
     });
+
+  // Draft tokens stop here: everything below publishes, removes or changes what users see.
+  if (draftOnly) return done();
 
   tool("publish_change", "Publish change", "Publishes a change so it appears in users' widgets, now or at publish_at.",
     { project: ProjectRef, change_id: ChangeId, publish_at: When.optional() },
@@ -362,6 +426,20 @@ export function buildMcpServer(c: McpContext): McpServer {
       const published_at = a.publish_at ? Date.parse(a.publish_at) : e.status === "published" ? e.published_at : Date.now();
       c.entries.update(p.id, e.id, { ...e, audience: undefined, status: "published", published_at });
       return changeDetail(p, change(p, e.id));
+    });
+
+  tool("publish_release", "Publish release", "Publishes every draft of a release at once, for when that release is deployed. Drafts dated in the past keep their date; the others go live now. Published changes are left as they are, so calling it again does nothing more.",
+    { project: ProjectRef, release: ReleaseName },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    (a) => {
+      const p = project(a.project);
+      const published = c.entries.publishRelease(p.id, a.release);
+      const rest = c.entries.listForAdmin(p.id).filter((e) => e.release === a.release && !published.some((x) => x.id === e.id));
+      return {
+        project: p.slug, release: a.release,
+        published: published.map((e) => ({ id: e.id, title: e.title })),
+        ...(rest.length ? { already_published: rest.map((e) => ({ id: e.id, title: e.title, status: statusOf(e) })) } : {}),
+      };
     });
 
   tool("unpublish_change", "Unpublish change", "Turns a published or scheduled change back into a draft, removing it from users' widgets.",
@@ -471,5 +549,5 @@ export function buildMcpServer(c: McpContext): McpServer {
       return projectDetail(c.projects.byId(p.id)!);
     });
 
-  return server;
+  return done();
 }

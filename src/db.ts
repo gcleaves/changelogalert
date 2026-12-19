@@ -335,6 +335,33 @@ const MIGRATIONS: Migration[] = [
     PRIMARY KEY (entry_id, locale)
   ) WITHOUT ROWID;
   `,
+  // 14: Development workflows. API tokens can be limited to drafts (for AI
+  // agents and CI). An update can carry a reference to where it came from (a
+  // pull request or issue URL), unique per project so a second run finds the
+  // first one's draft, and the release it ships in, to publish a release's
+  // drafts together when it's deployed. SQLite can't change a CHECK, so
+  // api_tokens is rebuilt.
+  `
+  CREATE TABLE api_tokens_new (
+    id           INTEGER PRIMARY KEY,
+    admin_id     INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    prefix       TEXT NOT NULL,
+    scope        TEXT NOT NULL CHECK (scope IN ('read','draft','write')),
+    created_at   INTEGER NOT NULL,
+    expires_at   INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  INSERT INTO api_tokens_new SELECT id, admin_id, name, token_hash, prefix, scope, created_at, expires_at, last_used_at FROM api_tokens;
+  DROP TABLE api_tokens;
+  ALTER TABLE api_tokens_new RENAME TO api_tokens;
+  CREATE INDEX api_tokens_admin ON api_tokens(admin_id);
+  ALTER TABLE entries ADD COLUMN external_ref TEXT;
+  ALTER TABLE entries ADD COLUMN release TEXT;
+  CREATE UNIQUE INDEX entries_external_ref ON entries(project_id, external_ref) WHERE external_ref IS NOT NULL;
+  CREATE INDEX entries_release ON entries(project_id, release) WHERE release IS NOT NULL;
+  `,
 ];
 
 /** The schema version this code migrates databases to. */

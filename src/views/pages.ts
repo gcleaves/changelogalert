@@ -212,6 +212,9 @@ function statusBadge(e: Entry): SafeHtml {
 
 export function entriesPage(o: { project: Project; entries: EntryWithStats[]; stats: { users: number; views: number }; csrf: string }): SafeHtml {
   const p = o.project;
+  // Releases with drafts waiting, oldest first.
+  const waiting = new Map<string, number>();
+  for (const e of [...o.entries].reverse()) if (e.status === "draft" && e.release) waiting.set(e.release, (waiting.get(e.release) ?? 0) + 1);
   return html`
 ${projectHead(p, "entries")}
 <div class="toolbar">
@@ -226,6 +229,13 @@ ${projectHead(p, "entries")}
     <a href="${tp(`/projects/${p.id}/entries/new`)}" class="button primary">New update</a>
   </div>
 </div>
+${waiting.size ? html`<section class="card stack releases" aria-label="Releases with drafts">
+  <p class="muted small">Drafts waiting for their release. Publish them when the release is deployed; a deploy script can do it through the REST API.</p>
+  <div class="row wrap">${[...waiting].map(([r, n]) => html`<form method="post" action="${tp(`/projects/${p.id}/releases/publish`)}"
+    data-confirm="Publish the ${n === 1 ? "draft" : `${n} drafts`} of ${r}? ${n === 1 ? "It goes" : "They go"} live in users' widgets now.">
+    ${csrfField(o.csrf)}<input type="hidden" name="release" value="${r}">
+    <button type="submit" class="small">Publish <span class="mono">${r}</span> (${n} ${n === 1 ? "draft" : "drafts"})</button></form>`)}</div>
+</section>` : ""}
 ${o.entries.length === 0
   ? html`<div class="card empty"><p>Nothing here yet. Write the first update your users will see.</p></div>`
   : html`<form method="post" action="${tp(`/projects/${p.id}/entries/bulk`)}" data-bulk>
@@ -253,7 +263,7 @@ ${o.entries.length === 0
       <td class="check"><input type="checkbox" name="ids" value="${e.id}" data-bulk-item aria-label="Select ${e.title}"></td>
       <td><a href="${tp(`/projects/${p.id}/entries/${e.id}`)}"><strong>${e.title}</strong></a>
         <span class="cat cat-${e.category}">${p.labels[`cat_${e.category}` as keyof Labels]}</span>
-        <div class="muted small clamp">${e.summary}</div>${missingTranslations(p, e)}</td>
+        <div class="muted small clamp">${e.summary}</div>${missingTranslations(p, e)}${origin(e)}</td>
       <td>${statusBadge(e)}${e.audience ? html`<div class="muted small audience-note" title="Only users who match: ${audienceLine(e.audience)}">for: ${audienceLine(e.audience)}</div>` : ""}${e.pinned ? html`<div class="muted small">pinned</div>` : ""}${e.quiet ? html`<div class="muted small" title="Never shown as new: listed as already seen">not shown as new</div>` : ""}</td>
       <td>${isoTime(e.published_at)}${e.shown_again_at ? html`<div class="muted small">shown again ${isoTime(e.shown_again_at)}</div>` : ""}${e.expires_at ? html`<div class="muted small">until ${isoTime(e.expires_at)}</div>` : ""}</td>
       <td class="num">${e.seen_count}</td>
@@ -299,6 +309,23 @@ export interface EntryFormValues {
   audience_text: string; audience_match: "all" | "any";
   /** Per other language of the project; missing: not translated. */
   translations: Record<string, TranslationFields>;
+  /** The release it ships in, and where it came from (a pull request's URL, say); empty: none. */
+  release: string; external_ref: string;
+}
+
+/** Release and reference under an update in the list. */
+function origin(e: Pick<Entry, "release" | "external_ref">): SafeHtml | string {
+  if (!e.release && !e.external_ref) return "";
+  const ref = e.external_ref;
+  return html`<div class="muted small">${e.release ? html`release <span class="mono">${e.release}</span>` : ""}${e.release && ref ? " · " : ""}${ref
+    ? /^https:\/\//.test(ref) ? html`<a href="${ref}" rel="noopener noreferrer" target="_blank" class="mono">${shortRef(ref)}</a>` : html`<span class="mono">${ref}</span>`
+    : ""}</div>`;
+}
+
+/** "gcleaves/app#123" for a GitHub pull request or issue; other references as they are, cut short. */
+function shortRef(ref: string): string {
+  const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)/.exec(ref);
+  return m ? `${m[1]}#${m[2]}` : ref.length > 60 ? `${ref.slice(0, 57)}…` : ref;
 }
 
 /** "Not in: fr, de" under an update the project's other languages lack. */
@@ -407,6 +434,10 @@ ${errorList(o.errors)}
         <input type="datetime-local" data-local-datetime="expires_at" value="">
         <input type="hidden" name="expires_at" value="${v.expires_at ? new Date(v.expires_at).toISOString() : ""}">
       </label>
+      <label>Release <small class="muted">Optional, e.g. v2.4.0. Its drafts can be published together when it's deployed.</small>
+        <input name="release" maxlength="60" value="${v.release}" pattern="[A-Za-z0-9][A-Za-z0-9._+\-]*" autocomplete="off" class="mono"></label>
+      <label>Reference <small class="muted">Optional: where it came from, such as the pull request's URL. Unique in the project.</small>
+        <input name="external_ref" maxlength="500" value="${v.external_ref}" autocomplete="off" class="mono"></label>
       <label class="check"><input type="checkbox" name="pinned" value="1" ${v.pinned ? trustedHtml("checked") : ""}>
         <span>Pin to top <small class="muted">Listed first, before newer updates.</small></span></label>
       <label class="check"><input type="checkbox" name="quiet" value="1" ${v.quiet ? trustedHtml("checked") : ""}>
@@ -1030,7 +1061,7 @@ ${mcpSection(o.mcp, o.csrf)}
 }
 
 function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {
-  const scopeLabel = (s: TokenScope) => (s === "write" ? "Read & write" : "Read only");
+  const scopeLabel = (s: TokenScope) => (s === "write" ? "Read & write" : s === "draft" ? "Drafts only" : "Read only");
   const n = m.newToken;
   return html`<section class="card stack" id="mcp">
   <h2>AI assistants (MCP)</h2>
@@ -1040,13 +1071,15 @@ function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {
   ${m.oauth ? html`<p class="muted">In Claude, add a custom connector with this URL and sign in with ${m.oauth} when asked. Your access follows your ${m.oauth} account.</p>` : ""}
   ${!m.apiTokens ? html`<p class="muted">API tokens are turned off on this server.</p>` : html`
   <h3>API tokens</h3>
-  <p class="muted">For Claude Code, scripts and other clients that send a header. A token keeps working until it expires or you revoke it${m.oauth ? `, even if you lose access at ${m.oauth}` : ""}; removing an admin revokes their tokens.</p>
+  <p class="muted">For Claude Code, scripts, CI and the <a href="https://github.com/gcleaves/changelogalert/blob/main/docs/api.md">REST API</a>. <strong>Drafts only</strong> suits AI agents and CI: they can write and edit drafts but can't publish, change what's live or edit projects, so a person reviews each update first. A token keeps working until it expires or you revoke it${m.oauth ? `, even if you lose access at ${m.oauth}` : ""}; removing an admin revokes their tokens.</p>
   ${n ? html`<div class="token-new stack" role="status">
     <strong>Token "${n.name}" created (${scopeLabel(n.scope).toLowerCase()}). Copy it now: it won't be shown again.</strong>
     <div class="snippet-head"><span class="muted">Token</span><button type="button" data-copy="#new-token">Copy</button></div>
     <pre><code id="new-token">${n.token}</code></pre>
     <div class="snippet-head"><span class="muted">Add it to Claude Code</span><button type="button" data-copy="#new-token-cmd">Copy</button></div>
     <pre><code id="new-token-cmd">claude mcp add --transport http changelog-alert ${m.url} --header "Authorization: Bearer ${n.token}"</code></pre>
+    <div class="snippet-head"><span class="muted">Or call the REST API</span><button type="button" data-copy="#new-token-curl">Copy</button></div>
+    <pre><code id="new-token-curl">curl -H "Authorization: Bearer ${n.token}" ${m.url.replace(/\/mcp$/, "/api/v1")}/projects</code></pre>
   </div>` : ""}
   ${m.tokens.length ? html`<table class="table">
     <thead><tr><th>Name</th><th>Access</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
@@ -1063,7 +1096,7 @@ function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {
   <form method="post" action="${tp(`/account/tokens`)}" class="token-form">
     ${csrfField(csrf)}
     <label>Name <input name="name" required maxlength="60" placeholder="Claude Code on my laptop" autocomplete="off"></label>
-    <label>Access <select name="scope"><option value="write">Read &amp; write</option><option value="read">Read only</option></select></label>
+    <label>Access <select name="scope"><option value="write">Read &amp; write</option><option value="draft">Drafts only</option><option value="read">Read only</option></select></label>
     <label>Expires after <select name="days">${TOKEN_LIFETIMES_DAYS.map((d) => html`<option value="${d}" ${d === 90 ? trustedHtml("selected") : ""}>${d} days</option>`)}</select></label>
     <button type="submit" class="primary">Create token</button>
   </form>`}

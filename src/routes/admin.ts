@@ -17,7 +17,7 @@ import type { SignIn, SignInMethod } from "../security/signIn.js";
 import { admitMember, checkTestSignIn, claimMatches, emailVerified, MCP_PRESETS, parseMcpClients, parseSettingsForm, PRESET_LABELS, type TenantOidcSettings } from "../security/tenantOidc.js";
 import { randomToken } from "../security/tokens.js";
 import { assetUrl } from "../assets.js";
-import { entryProblems, extraProblems, NameSchema, parseOrigins, parseWebhooks, SlugSchema } from "../content/validate.js";
+import { entryProblems, extraProblems, MAX_EXTERNAL_REF, NameSchema, parseOrigins, parseWebhooks, RELEASE_RE, RELEASE_RULE, SlugSchema } from "../content/validate.js";
 import { audienceJson, audienceText, parseAudienceText, readAudience } from "../content/audience.js";
 import type { Notifier } from "../notify/webhooks.js";
 import { exportFile, exportFileName, MAX_IMPORT_BYTES, parseImport } from "../content/exchange.js";
@@ -583,6 +583,7 @@ export function adminRoutes(d: Deps): Router {
   const blankEntry = (): pages.EntryFormValues => ({
     title: "", summary: "", body_md: "", category: "new", published_at: null, status: "draft", quiet: false,
     pinned: false, expires_at: null, cta_label: "", cta_url: "", audience_text: "", audience_match: "all", translations: {},
+    release: "", external_ref: "",
   });
 
   r.get("/projects/:id/entries/new", (req, res) => {
@@ -600,6 +601,7 @@ export function adminRoutes(d: Deps): Router {
     const audience = readAudience(e.audience);
     render(req, res, e.title, pages.entryFormPage({ project: p, entry: e, csrf: auth.csrfToken(req, res), values: {
       ...e, quiet: e.quiet === 1, pinned: e.pinned === 1, cta_label: e.cta_label ?? "", cta_url: e.cta_url ?? "",
+      release: e.release ?? "", external_ref: e.external_ref ?? "",
       // Unreadable rules (shown to no one) come back as a rule the admin has to fix or remove.
       audience_text: audience === "invalid" ? "unreadable_audience exists" : audienceText(audience),
       audience_match: audience && audience !== "invalid" ? audience.match : "all",
@@ -645,6 +647,12 @@ export function adminRoutes(d: Deps): Router {
       const refused = R(res).limits.refuse("audiences");
       if (refused) errors.push(refused);
     }
+    const release = str(req.body.release).trim();
+    if (release && !RELEASE_RE.test(release)) errors.push(RELEASE_RULE);
+    const external_ref = str(req.body.external_ref).trim();
+    if (external_ref.length > MAX_EXTERNAL_REF) errors.push(`The reference must be ${MAX_EXTERNAL_REF} characters or fewer.`);
+    const sameRef = external_ref ? R(res).entries.byExternalRef(p.id, external_ref) : undefined;
+    if (sameRef && sameRef.id !== existing?.id) errors.push(`Another update already has this reference: “${sameRef.title}”.`);
     // One block per other language: all empty means no translation (a saved one is removed).
     const translations: Record<string, TranslationFields> = {};
     for (const l of p.languages) {
@@ -655,7 +663,7 @@ export function adminRoutes(d: Deps): Router {
     }
     const values: pages.EntryFormValues = {
       title, summary, body_md, category, published_at, status: publish ? "published" : "draft", quiet, pinned, expires_at, cta_label, cta_url,
-      audience_text, audience_match, translations,
+      audience_text, audience_match, translations, release, external_ref,
     };
     if (errors.length) {
       return render(req, res, "Update", pages.entryFormPage({ project: p, entry: existing, values, errors, csrf: auth.csrfToken(req, res) }), { status: 400 });
@@ -672,6 +680,17 @@ export function adminRoutes(d: Deps): Router {
   r.post("/projects/:id/entries", (req, res) => {
     const p = loadProject(req, res);
     if (p) saveEntry(req, res, p, null);
+  });
+
+  /** Publishes a release's drafts, as when it's deployed. */
+  r.post("/projects/:id/releases/publish", (req, res) => {
+    const p = loadProject(req, res);
+    if (!p) return;
+    const release = str(req.body.release).trim();
+    if (!RELEASE_RE.test(release)) return notFound(req, res);
+    const published = R(res).entries.publishRelease(p.id, release);
+    audit(req, res, "release.published", { project: p.id, release, count: published.length });
+    res.redirect(303, tp(`/projects/${p.id}?ok=bulk-publish&n=${published.length}`));
   });
 
   /* ------------------------------------------------- export / import -- */
@@ -1187,7 +1206,8 @@ export function adminRoutes(d: Deps): Router {
     const name = plainText(str(req.body.name));
     if (!name) errors.push("Give the token a name.");
     if (name.length > 60) errors.push("The name must be 60 characters or fewer.");
-    const scope: TokenScope = str(req.body.scope) === "read" ? "read" : "write";
+    const asked = str(req.body.scope);
+    const scope: TokenScope = asked === "read" || asked === "draft" ? asked : "write";
     const days = Number(str(req.body.days));
     if (!(TOKEN_LIFETIMES_DAYS as readonly number[]).includes(days)) errors.push("Choose when the token expires.");
     if (d.apiTokens.countFor(admin.id) >= MAX_TOKENS_PER_ADMIN) errors.push(`You can have at most ${MAX_TOKENS_PER_ADMIN} tokens. Revoke one first.`);

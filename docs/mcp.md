@@ -10,17 +10,24 @@ The endpoint is part of the server: nothing extra to run or deploy.
 | --- | --- |
 | `list_projects` | Every project with its id, slug and number of changes |
 | `get_project` | A project's widget settings, languages, embed details and read statistics |
-| `list_changes` | A project's changes with status (draft, scheduled, published), seen/opened counts and `missing_translations` |
+| `list_changes` | A project's changes with status (draft, scheduled, published), seen/opened counts and `missing_translations`; `external_ref` or `release` find a pull request's change or a release's |
 | `get_change` | One change in full, with its Markdown description and translations |
 | `list_collections` | Collections (several projects' changes in one widget) with their projects, key and public page. Collections are managed in the dashboard |
-| `create_change` | Writes a change; a draft unless `publish` is true; `publish_at` schedules it (or, in the past, backdates it); `show_as_new: false` adds a past change without alerting anyone; `button_text` / `button_link` add a button, `pinned` lists it first, `ends_at` stops showing it at a date; `audience` shows it only to users whose attributes match (`{ match: "all" \| "any", rules: [{ attribute, op, value }] }`); `translations` adds it in the project's other languages (`{ "es": { title, summary, body_markdown, button_text } }`) |
-| `update_change` | Edits title, summary, description, translations, category, button, `pinned`, `ends_at`, `audience` or `show_as_new` without changing the status (`null` clears the button, end date or audience, or a language's translation; fields left out of a translation are kept) |
+| `create_change` | Writes a change; a draft unless `publish` is true; `publish_at` schedules it (or, in the past, backdates it); `show_as_new: false` adds a past change without alerting anyone; `button_text` / `button_link` add a button, `pinned` lists it first, `ends_at` stops showing it at a date; `audience` shows it only to users whose attributes match (`{ match: "all" \| "any", rules: [{ attribute, op, value }] }`); `translations` adds it in the project's other languages (`{ "es": { title, summary, body_markdown, button_text } }`); `external_ref` records where it came from (a pull request's URL: a second `create_change` with the same one returns the first change with `already_existed: true` instead of a duplicate); `release` names the release it ships in |
+| `update_change` | Edits title, summary, description, translations, category, button, `pinned`, `ends_at`, `audience`, `external_ref`, `release` or `show_as_new` without changing the status (`null` clears the button, end date or audience, or a language's translation; fields left out of a translation are kept) |
 | `publish_change` / `unpublish_change` | Puts a change in users' widgets, or takes it out |
+| `publish_release` | Publishes a release's drafts together, for when it's deployed; drafts dated in the past keep their date. Calling it again does nothing more |
 | `show_change_again` | Makes a published change unread for every user again (announcing one with `show_as_new: false`); seen and opened counts are kept |
 | `delete_change` | Deletes a change and its statistics (marked destructive, so clients ask first) |
 | `create_project` / `update_project` | Creates a project; changes name, slug, allowed origins, identity requirement, public page, theme, texts, `language`, `languages`, `label_translations` (widget texts per other language) or custom CSS. Webhooks are set in the dashboard only |
 
 Deleting projects, rotating keys, seeing the identity secret and managing admins are deliberately left out: they stay in the dashboard.
+
+### Drafts-only access, for agents
+
+An API token with **Drafts only** access is offered the read tools plus `create_change` and `update_change`, and those only write drafts: `publish` and `publish_at` are refused, and published or scheduled changes can't be edited. Publishing, deleting and project settings aren't offered at all, and the server's instructions tell the assistant so. Give one to an AI agent that fixes issues or builds features: it drafts each change as it goes, with the pull request as `external_ref`, and a person publishes. Sign-ins with Keycloak or the tenant's provider act fully as the admin.
+
+The same operations are available without an MCP client, over a small REST API: see [docs/api.md](docs/api.md).
 
 Everything an assistant writes goes through the same checks as the dashboard: Markdown is rendered and sanitized the same way, custom CSS is refused if it loads remote resources, and allowed origins and theme values are validated.
 
@@ -28,7 +35,7 @@ Everything an assistant writes goes through the same checks as the dashboard: Ma
 
 - **The server's Keycloak (OAuth).** For the default tenant while it signs in with the server's Keycloak. The client sends you to Keycloak, and access follows your Keycloak role: remove the role and the assistant is locked out at its next token refresh (5 minutes with Keycloak's defaults). Best for claude.ai and Claude Desktop connectors. Needs one more Keycloak client; see below.
 - **The tenant's own provider (OAuth).** For a tenant that signs in with its own Google, Keycloak or other OpenID Connect provider, once a tenant admin lists the assistant's client under **Admins → Sign-in settings → AI assistants (MCP)**. Access follows the tenant's membership rules, as for the dashboard. See [Tenants with their own provider](#tenants-with-their-own-provider). Microsoft Entra tenants use API tokens for now.
-- **API tokens.** Create one under **Account → AI assistants (MCP)** in the dashboard and send it as `Authorization: Bearer <token>`. Simplest for Claude Code, scripts and CI. Tokens are read-only or read & write, expire after 30, 90 or 365 days, and are stored only as a hash. A token keeps working until it expires or is revoked, even if your Keycloak role is removed; removing the admin in the dashboard revokes all their tokens. Set `API_TOKENS=false` to turn tokens off.
+- **API tokens.** Create one under **Account → AI assistants (MCP)** in the dashboard and send it as `Authorization: Bearer <token>`. Simplest for Claude Code, scripts and CI. Tokens are read only, drafts only (see below) or read & write, expire after 30, 90 or 365 days, and are stored only as a hash. A token keeps working until it expires or is revoked, even if your Keycloak role is removed; removing the admin in the dashboard revokes all their tokens. Set `API_TOKENS=false` to turn tokens off.
 
 ### Claude Code with an API token
 

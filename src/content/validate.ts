@@ -76,3 +76,9 @@ export function parseOrigins(lines: string[]): { origins: string[]; errors: stri
   if (lines.length > LIMITS.origins) errors.push(`At most ${LIMITS.origins} allowed origins.`);
   return { origins, errors };
 }
+
+/** A release name, as given to updates and in the REST API's URLs: "v2.4.0", "2026-12-19". */
+export const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,59}$/;
+export const RELEASE_RULE = "A release is 1–60 letters, digits, dots, hyphens, underscores or plus signs, starting with a letter or digit, e.g. v2.4.0.";
+/** Longest reference to where an update came from (a pull request's URL, say). */
+export const MAX_EXTERNAL_REF = 500;

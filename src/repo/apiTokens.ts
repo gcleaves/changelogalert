@@ -1,7 +1,9 @@
 import type { DB } from "../db.js";
 import { randomToken, sha256 } from "../security/tokens.js";
 
-export type TokenScope = "read" | "write";
+/** read: look only. draft: also create and edit drafts, never publish. write: everything an admin can do there. */
+export type TokenScope = "read" | "draft" | "write";
+export const TOKEN_SCOPES: readonly TokenScope[] = ["read", "draft", "write"];
 
 export interface ApiToken {
   id: number; admin_id: number; name: string; prefix: string; scope: TokenScope;
