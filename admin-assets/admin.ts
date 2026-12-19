@@ -103,6 +103,104 @@ function markdownEditor() {
   });
 }
 
+/**
+ * Settings → Languages: the "Other languages" field becomes chips with the
+ * languages' names, and a field to add one (from the list, or a tag typed and
+ * Enter or comma). The original field stays in the form, hidden, holding the
+ * tags separated by commas: the server reads that either way.
+ */
+function languagePicker() {
+  const wrap = document.querySelector<HTMLElement>("[data-lang-picker]");
+  const field = wrap?.querySelector<HTMLInputElement>('input[name="languages"]');
+  if (!wrap || !field) return;
+  const own = () => document.querySelector<HTMLInputElement>('input[name="language"]')?.value.trim() ?? "";
+  const canonical = (s: string): string | null => {
+    const t = s.trim().replace(/_/g, "-");
+    if (!/^[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|\d{3}))?$/.test(t)) return null;
+    try { return Intl.getCanonicalLocales(t)[0] ?? null; } catch { return null; }
+  };
+  let names: Intl.DisplayNames | null = null;
+  try { names = new Intl.DisplayNames(["en"], { type: "language" }); } catch { /* old browser: tags only */ }
+  const nameOf = (tag: string) => { try { return names?.of(tag) ?? tag; } catch { return tag; } };
+  const tags = field.value.split(/[\s,;]+/).map(canonical).filter((t): t is string => !!t);
+
+  const box = document.createElement("div");
+  box.className = "lang-chips";
+  const list = document.createElement("ul");
+  const add = document.createElement("input");
+  add.id = field.id;
+  field.removeAttribute("id");
+  add.setAttribute("list", field.getAttribute("list") ?? "");
+  add.autocomplete = "off";
+  add.placeholder = "Add a language…";
+  add.setAttribute("aria-describedby", "cla-lang-error");
+  const error = document.createElement("div");
+  error.id = "cla-lang-error";
+  error.className = "lang-error";
+  error.setAttribute("aria-live", "polite");
+  box.append(list, add);
+  field.hidden = true;
+  field.after(box, error);
+  box.addEventListener("click", (e) => { if (e.target === box) add.focus(); });
+
+  const render = () => {
+    field.value = tags.join(", ");
+    list.replaceChildren(...tags.map((tag, i) => {
+      const li = document.createElement("li");
+      li.className = "lang-chip";
+      li.lang = tag;
+      const label = document.createElement("span");
+      label.textContent = nameOf(tag);
+      const code = document.createElement("code");
+      code.textContent = tag;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Remove ${nameOf(tag)}`);
+      remove.addEventListener("click", () => { tags.splice(i, 1); render(); add.focus(); });
+      li.append(label, code, remove);
+      return li;
+    }));
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  /** A tag, or a language's name as the list shows it ("Spanish", "Spanish (es)"). */
+  const resolve = (typed: string): string | null => {
+    const fromList = [...document.querySelectorAll<HTMLOptionElement>(`#${add.getAttribute("list")} option`)]
+      .find((o) => o.textContent?.toLowerCase() === typed.toLowerCase() || nameOf(o.value).toLowerCase() === typed.toLowerCase());
+    return canonical(fromList?.value ?? typed);
+  };
+
+  /** Adds what's typed, split at commas (typed or pasted); what can't be added stays, with a message. */
+  const commit = (): boolean => {
+    const parts = add.value.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
+    if (!parts.length) { add.value = ""; return false; }
+    const left: string[] = [];
+    const problems: string[] = [];
+    for (const typed of parts) {
+      const tag = resolve(typed);
+      if (!tag) { left.push(typed); problems.push(`"${typed}" isn't a language tag, such as es, fr or pt-BR.`); continue; }
+      if (tag === canonical(own())) { left.push(typed); problems.push(`${nameOf(tag)} is the language updates are written in.`); continue; }
+      if (!tags.includes(tag)) tags.push(tag);
+    }
+    add.value = left.join(", ");
+    error.textContent = problems.join(" ");
+    render();
+    return true;
+  };
+
+  add.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    else if (e.key === "Backspace" && !add.value && tags.length) { tags.pop(); render(); }
+  });
+  // Picking from the list fills the field in one go: add it straight away.
+  add.addEventListener("input", (e) => {
+    if ((e as InputEvent).inputType === "insertReplacementText" || /[,;]/.test(add.value)) commit();
+  });
+  add.addEventListener("blur", () => { commit(); });
+  render();
+}
+
 function confirmForms() {
   document.querySelectorAll<HTMLFormElement>("form[data-confirm]").forEach((f) => {
     f.addEventListener("submit", (e) => { if (!confirm(f.dataset.confirm ?? "Are you sure?")) e.preventDefault(); });
@@ -372,6 +470,7 @@ function init() {
   slugFromName();
   localDatetime();
   markdownEditor();
+  languagePicker();
   confirmForms();
   bulkActions();
   importForm();

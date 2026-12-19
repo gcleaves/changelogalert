@@ -505,9 +505,12 @@ ${errorList(o.errors)}
     <p class="muted small">Write updates in the project's language. Add other languages to translate each update and the widget's texts. The widget shows the language that best matches the one your app asks for (see Embed), the page's language or the browser's; updates with no translation in it show as written.</p>
     <div class="row wrap">
       <label>Written in <input name="language" required maxlength="35" value="${v.language}" class="mono" list="cla-languages" autocomplete="off"></label>
-      <label class="grow">Other languages <input name="languages" maxlength="400" value="${v.languages}" class="mono" list="cla-languages" placeholder="es, fr, pt-BR" autocomplete="off"></label>
+      <div class="grow lang-field" data-lang-picker>
+        <label for="cla-other-languages">Other languages</label>
+        <input id="cla-other-languages" name="languages" maxlength="400" value="${v.languages}" class="mono" list="cla-languages" placeholder="es, fr, pt-BR" autocomplete="off">
+      </div>
     </div>
-    <small class="muted">Language tags, separated by commas: <code>es</code>, <code>fr</code>, <code>pt-BR</code>. The widget's texts come translated in ${Object.keys(BUILTIN_LABELS).map(languageName).map((n) => n.replace(/ \(.*\)$/, "")).join(", ")}; for other languages, fill them in under Text after saving.</small>
+    <small class="muted">Pick a language or type its tag, such as <code>es</code>, <code>fr</code> or <code>pt-BR</code>. The widget's texts come translated in ${Object.keys(BUILTIN_LABELS).map(languageName).map((n) => n.replace(/ \(.*\)$/, "")).join(", ")}; for other languages, fill them in under Text after saving.</small>
     <datalist id="cla-languages">${Object.keys(BUILTIN_LABELS).map((l) => html`<option value="${l}">${languageName(l)}</option>`)}</datalist>
   </section>
 
