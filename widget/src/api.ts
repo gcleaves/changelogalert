@@ -20,11 +20,22 @@ export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string) { super(`${status} ${code}`); }
 }
 
+/** The page's language and the browser's, best first, for the server to pick from. */
+export function pageLocales(): string[] {
+  const out: string[] = [];
+  const add = (l: string | undefined | null) => { const t = (l ?? "").trim(); if (t && t.length <= 35 && !out.includes(t)) out.push(t); };
+  add(document.documentElement.lang);
+  try { for (const l of navigator.languages ?? []) add(l); } catch { /* none */ }
+  add(navigator.language);
+  return out.slice(0, 10);
+}
+
 export class Api {
   constructor(private base: string, private key: string, private user: UserIdentity | undefined, private preview?: { feedUrl: string },
-    private anonymousAttributes?: Attributes | string) {}
+    private anonymousAttributes?: Attributes | string, private locale?: string) {}
 
   setUser(user: UserIdentity | undefined) { this.user = user; }
+  setLocale(locale: string | undefined) { this.locale = locale; }
 
   private identity() {
     const u = this.user;
@@ -56,11 +67,12 @@ export class Api {
 
   async feed(limit: number): Promise<Feed> {
     if (this.preview) {
-      const res = await fetch(this.preview.feedUrl, { credentials: "same-origin" });
+      const url = this.locale ? `${this.preview.feedUrl}${this.preview.feedUrl.includes("?") ? "&" : "?"}locale=${encodeURIComponent(this.locale)}` : this.preview.feedUrl;
+      const res = await fetch(url, { credentials: "same-origin" });
       if (!res.ok) throw new ApiError(res.status, "preview_failed");
       return (await res.json()) as Feed;
     }
-    return this.post<Feed>("feed", { limit });
+    return this.post<Feed>("feed", { limit, ...(this.locale ? { locale: this.locale.slice(0, 35) } : {}), locales: pageLocales() });
   }
 
   async views(ids: number[] | "all", kind: "seen" | "opened" | "clicked"): Promise<void> {

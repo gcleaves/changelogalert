@@ -31,6 +31,8 @@ export type Limited =
   | "customCss"
   /** Giving an update an audience. Audiences already saved keep filtering. */
   | "audiences"
+  /** Adding a language to a project. Languages already added stay. */
+  | "languages"
   /** Setting up the tenant's own sign-in provider. */
   | "signIn.provider"
   /** Reading the audit log. Events are recorded either way. */

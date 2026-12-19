@@ -9,6 +9,8 @@ import type { Admin } from "../repo/admins.js";
 import type { Entry, EntryRepo } from "../repo/entries.js";
 import type { Project, ProjectRepo } from "../repo/projects.js";
 import type { CollectionRepo } from "../repo/collections.js";
+import { LabelTextsSchema, MAX_LANGUAGES, normalizeLocale, parseLanguages, relabel } from "../content/i18n.js";
+import { cleanTranslation, translationInput, translationProblems } from "../content/translations.js";
 import { AUDIENCE_LIMITS, audienceForApi, audienceJson, OPS, parseAudience, readAudience, type Audience } from "../content/audience.js";
 
 export interface McpContext {
@@ -33,12 +35,27 @@ const INSTRUCTIONS = `Changelog Alert publishes product updates ("changes") to i
 - New changes are drafts unless publish is true. Publish only when the user asks for it: a published change appears in every user's widget straight away (or at publish_at, if that is in the future).
 - Write the description in Markdown. Raw HTML is shown as text, and images must be https URLs.
 - A change can have an audience: rules on the attributes the host app sends about its users (plan, role, locale…). Then only matching users see it, and it never appears on the public page, in RSS or in webhook notifications. Without one, everyone sees it.
+- A project can have other languages (get_project shows them). A change can then have translations; list_changes shows which are missing. Users whose language has none see the original.
 - Deleting projects, rotating keys and managing admins are only possible in the dashboard.`;
 
 /** A tool's failure, reported to the model rather than as a protocol error. */
 class ToolError extends Error {}
 
 const ProjectRef = z.string().min(1).max(60).describe("Project id or slug, from list_projects.");
+const LanguageTag = z.string().max(35);
+const TranslationInputSchema = z.object({
+  title: z.string().max(LIMITS.title).optional(),
+  summary: z.string().max(LIMITS.summary).optional().describe("Empty: the original's summary is shown."),
+  body_markdown: z.string().max(LIMITS.body).optional().describe("Empty: the original's description is shown."),
+  button_text: z.string().max(LIMITS.ctaLabel).optional().describe("Empty: the language's default button text."),
+});
+/** A record keyed by language tags, with the tags in canonical form ("pt-br" → "pt-BR"); invalid tags are kept as given, to be refused. */
+function normalizedKeys<T>(o: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [normalizeLocale(k) ?? k, v]));
+}
+const TranslationsInput = z.record(LanguageTag, TranslationInputSchema.nullable()).describe(
+  "Translations by language tag (one of the project's languages, from get_project), e.g. {\"es\": {\"title\": \"…\", \"summary\": \"…\", \"body_markdown\": \"…\"}}. " +
+  "Fields left out keep the saved translation's; null removes a language's translation. Users whose language has a translation see it; others see the original.");
 const ChangeId = z.number().int().positive().describe("Change id, from list_changes.");
 const When = z.iso.datetime({ offset: true }).describe("ISO 8601 date-time with a timezone, e.g. 2026-12-20T09:00:00Z. A future time schedules the change.");
 const Category = z.enum(CATEGORIES).describe("new, improvement, fix or announcement.");
@@ -113,8 +130,12 @@ export function buildMcpServer(c: McpContext): McpServer {
     ...(p.entryCount !== undefined ? { changes: p.entryCount, published: p.publishedCount } : {}),
     dashboard_url: dashboard(`/projects/${p.id}`),
   });
-  const changeSummary = (p: Project, e: Entry & { seen_count?: number; opened_count?: number; clicked_count?: number }) => ({
+  /** The project's other languages this change has no translation in. */
+  const missingIn = (p: Project, translated: string[]) => p.languages.filter((l) => !translated.includes(l));
+  const changeSummary = (p: Project, e: Entry & { seen_count?: number; opened_count?: number; clicked_count?: number; translated?: string }) => ({
     id: e.id, title: e.title, summary: e.summary, category: e.category, status: statusOf(e),
+    ...(p.languages.length && e.translated !== undefined && missingIn(p, e.translated ? e.translated.split(",") : []).length
+      ? { missing_translations: missingIn(p, e.translated ? e.translated.split(",") : []) } : {}),
     publish_at: iso(e.published_at), updated_at: iso(e.updated_at),
     ...(e.shown_again_at ? { shown_again_at: iso(e.shown_again_at) } : {}),
     ...(e.quiet ? { show_as_new: false } : {}),
@@ -126,7 +147,46 @@ export function buildMcpServer(c: McpContext): McpServer {
     ...(e.clicked_count !== undefined && e.cta_url ? { clicked_by: e.clicked_count } : {}),
     dashboard_url: dashboard(`/projects/${p.id}/entries/${e.id}`),
   });
-  const changeDetail = (p: Project, e: Entry) => ({ ...changeSummary(p, e), body_markdown: e.body_md, project: p.slug, created_at: iso(e.created_at) });
+  const changeDetail = (p: Project, e: Entry) => {
+    const ts = c.entries.translations(p.id, e.id);
+    return {
+      ...changeSummary(p, { ...e, translated: Object.keys(ts).join(",") }), body_markdown: e.body_md, project: p.slug, created_at: iso(e.created_at),
+      ...(p.languages.length || Object.keys(ts).length ? {
+        language: p.language,
+        translations: Object.fromEntries(Object.entries(ts).map(([l, t]) => [l, {
+          title: t.title, summary: t.summary, body_markdown: t.body_md, ...(t.cta_label ? { button_text: t.cta_label } : {}),
+          ...(p.languages.includes(l) ? {} : { not_shown: "This language isn't one of the project's any more." }),
+        }])),
+      } : {}),
+    };
+  };
+  /**
+   * Checks and saves translations given to create_change or update_change,
+   * merged with the saved ones. Throws before anything is stored.
+   */
+  const translationChanges = (p: Project, entryId: number | null, given: Record<string, z.infer<typeof TranslationInputSchema> | null> | undefined) => {
+    if (!given) return () => {};
+    const saved = entryId === null ? {} : c.entries.translations(p.id, entryId);
+    const errors: string[] = [];
+    const out: Record<string, ReturnType<typeof translationInput> | null> = {};
+    for (const [tag, t] of Object.entries(given)) {
+      const l = normalizeLocale(tag);
+      if (!l || !p.languages.includes(l)) {
+        errors.push(`${p.slug} has no language "${tag}"${p.languages.length ? ` (its languages: ${p.languages.join(", ")})` : ""}. Add it with update_project's languages first, if the user wants it.`);
+        continue;
+      }
+      if (t === null) { out[l] = null; continue; }
+      const cur = saved[l];
+      const fields = cleanTranslation({
+        title: t.title ?? cur?.title, summary: t.summary ?? cur?.summary, body_md: t.body_markdown ?? cur?.body_md, cta_label: t.button_text ?? cur?.cta_label ?? "",
+      });
+      if (!fields) { out[l] = null; continue; }
+      errors.push(...translationProblems(l, fields));
+      out[l] = translationInput(fields);
+    }
+    if (errors.length) fail(errors);
+    return (id: number) => c.entries.setTranslations(p.id, id, out);
+  };
   const projectDetail = (p: Project) => ({
     ...projectSummary(p),
     widget: {
@@ -137,6 +197,8 @@ export function buildMcpServer(c: McpContext): McpServer {
       require_identity: p.requireIdentity,
     },
     theme: p.theme, labels: p.labels, custom_css: p.customCss,
+    language: p.language, languages: p.languages,
+    ...(Object.keys(p.labelTranslations).length ? { label_translations: p.labelTranslations } : {}),
     public_page: p.publicPage ? { url: dashboard(`/changelog/${p.slug}`), rss: dashboard(`/changelog/${p.slug}/rss.xml`) } : null,
     stats: c.entries.projectStats(p.id),
     settings_url: dashboard(`/projects/${p.id}/settings`),
@@ -164,7 +226,7 @@ export function buildMcpServer(c: McpContext): McpServer {
   tool("list_projects", "List projects", "Lists every project (changelog) with its id, slug and number of changes.", {}, { readOnlyHint: true },
     () => ({ projects: c.projects.list().map(projectSummary) }));
 
-  tool("get_project", "Get project", "A project's widget settings (allowed origins, theme, texts, custom CSS), embed details and read statistics.",
+  tool("get_project", "Get project", "A project's widget settings (allowed origins, theme, texts, languages, custom CSS), embed details and read statistics.",
     { project: ProjectRef }, { readOnlyHint: true },
     ({ project: ref }) => projectDetail(project(ref)));
 
@@ -193,7 +255,7 @@ export function buildMcpServer(c: McpContext): McpServer {
       };
     });
 
-  tool("get_change", "Get change", "One change in full, including its Markdown description.",
+  tool("get_change", "Get change", "One change in full, including its Markdown description and its translations.",
     { project: ProjectRef, change_id: ChangeId }, { readOnlyHint: true },
     ({ project: ref, change_id }) => { const p = project(ref); return changeDetail(p, change(p, change_id)); });
 
@@ -240,6 +302,7 @@ export function buildMcpServer(c: McpContext): McpServer {
       publish_at: When.optional(),
       show_as_new: z.boolean().default(true).describe("false for a past change added after the fact: it's listed at its date (use a past publish_at) but never counts as unread or pops up as new."),
       ...EXTRAS,
+      translations: TranslationsInput.optional(),
     },
     { readOnlyHint: false, destructiveHint: false },
     (a) => {
@@ -249,14 +312,16 @@ export function buildMcpServer(c: McpContext): McpServer {
       if (errors.length) fail(errors);
       const published_at = a.publish_at ? Date.parse(a.publish_at) : a.publish ? Date.now() : null;
       const x = extras(a, { cta_label: null, cta_url: null, expires_at: null }, published_at ?? Date.now());
+      const saveTranslations = translationChanges(p, null, a.translations);
       const id = c.entries.create(p.id, c.admin.id, {
         title, summary, body_md, body_html: renderMarkdown(body_md), category: a.category,
         status: a.publish ? "published" : "draft", published_at, quiet: !a.show_as_new, pinned: a.pinned ?? false, ...x,
       });
+      saveTranslations(id);
       return changeDetail(p, change(p, id));
     });
 
-  tool("update_change", "Edit change", "Edits a change's text, category, button, pin, end date, audience or whether it shows as new. Its status doesn't change: use publish_change or unpublish_change for that. A published change is updated in users' widgets straight away.",
+  tool("update_change", "Edit change", "Edits a change's text, translations, category, button, pin, end date, audience or whether it shows as new. Its status doesn't change: use publish_change or unpublish_change for that. A published change is updated in users' widgets straight away.",
     {
       project: ProjectRef,
       change_id: ChangeId,
@@ -266,6 +331,7 @@ export function buildMcpServer(c: McpContext): McpServer {
       category: Category.optional(),
       show_as_new: z.boolean().optional().describe("false: never shown as new. true: shows as new to users who haven't seen it."),
       ...EXTRAS,
+      translations: TranslationsInput.optional(),
     },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     (a) => {
@@ -277,11 +343,13 @@ export function buildMcpServer(c: McpContext): McpServer {
       const errors = entryProblems(title, summary, body_md);
       if (errors.length) fail(errors);
       const x = extras(a, e, e.published_at ?? Date.now());
+      const saveTranslations = translationChanges(p, e.id, a.translations);
       c.entries.update(p.id, e.id, {
         title, summary, body_md, body_html: renderMarkdown(body_md), category: a.category ?? e.category,
         status: e.status, published_at: e.published_at, quiet: a.show_as_new === undefined ? undefined : !a.show_as_new,
         pinned: a.pinned, ...x,
       });
+      saveTranslations(e.id);
       return changeDetail(p, change(p, e.id));
     });
 
@@ -339,7 +407,7 @@ export function buildMcpServer(c: McpContext): McpServer {
       return projectDetail(c.projects.byId(c.projects.create(name.data, slug.data))!);
     });
 
-  tool("update_project", "Update project settings", "Changes a project's name, slug, allowed origins, identity requirement, public page, theme, widget texts or custom CSS. Only the fields given change.",
+  tool("update_project", "Update project settings", "Changes a project's name, slug, allowed origins, identity requirement, public page, theme, widget texts, languages or custom CSS. Only the fields given change.",
     {
       project: ProjectRef,
       name: z.string().max(80).optional(),
@@ -351,6 +419,9 @@ export function buildMcpServer(c: McpContext): McpServer {
       theme: ThemeInput.optional(),
       labels: LabelsInput.optional(),
       custom_css: z.string().optional().describe("Replaces the custom CSS applied inside the widget. url(), @import and @font-face are refused."),
+      language: LanguageTag.optional().describe("The language the changes are written in, e.g. en, es or pt-BR. Widget texts still at the old language's defaults switch to the new one's."),
+      languages: z.array(LanguageTag).max(MAX_LANGUAGES).optional().describe("Replaces the project's other languages: each can have a translation of every change and its own widget texts. Removing one hides its translations (they're kept)."),
+      label_translations: z.record(LanguageTag, LabelsInput.nullable()).optional().describe("Widget texts per other language, changing only the ones given from the built-in ones (empty text: back to built in); null: all built in."),
     },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     (a) => {
@@ -367,6 +438,24 @@ export function buildMcpServer(c: McpContext): McpServer {
       if (!theme.success) for (const i of theme.error.issues) errors.push(`theme.${i.path.join(".")}: ${i.message}`);
       const labels = LabelsSchema.safeParse({ ...p.labels, ...a.labels });
       if (!labels.success) for (const i of labels.error.issues) errors.push(`labels.${i.path.join(".")}: ${i.message}`);
+      const langs = parseLanguages(a.language ?? p.language, a.languages ?? p.languages);
+      errors.push(...langs.errors);
+      if (langs.languages.some((l) => !p.languages.includes(l))) {
+        const refused = c.limits?.refuse("languages");
+        if (refused) errors.push(`languages: ${refused}`);
+      }
+      const labelTranslations: Record<string, Partial<typeof p.labels>> = {};
+      for (const [l, texts] of Object.entries({ ...p.labelTranslations, ...normalizedKeys(a.label_translations ?? {}) })) {
+        if (texts === null) continue;
+        if (!langs.languages.includes(l)) {
+          if (a.label_translations && Object.keys(normalizedKeys(a.label_translations)).includes(l)) errors.push(`label_translations: ${l} isn't one of the project's languages (${langs.languages.join(", ") || "none"}).`);
+          continue;
+        }
+        const merged = Object.fromEntries(Object.entries({ ...p.labelTranslations[l], ...texts }).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]).filter(([, v]) => v !== ""));
+        const ok = LabelTextsSchema.safeParse(merged);
+        if (!ok.success) for (const i of ok.error.issues) errors.push(`label_translations.${l}.${i.path.join(".")}: ${i.message}`);
+        else if (Object.keys(ok.data).length) labelTranslations[l] = ok.data as Partial<typeof p.labels>;
+      }
       const css = validateCustomCss(a.custom_css ?? p.customCss);
       if (!css.ok) errors.push(...css.errors.map((e) => `custom_css: ${e}`));
       else if (css.css !== p.customCss && css.css.trim()) {
@@ -376,7 +465,8 @@ export function buildMcpServer(c: McpContext): McpServer {
       if (errors.length || !name.success || !slug.success || !theme.success || !labels.success || !css.ok) return fail(errors);
       c.projects.update(p.id, {
         name: name.data, slug: slug.data, requireIdentity: a.require_identity ?? p.requireIdentity,
-        allowedOrigins: origins.origins, theme: theme.data, labels: labels.data, customCss: css.css, publicPage: a.public_page,
+        allowedOrigins: origins.origins, theme: theme.data, labels: relabel(labels.data, p.language, langs.language), customCss: css.css, publicPage: a.public_page,
+        language: langs.language, languages: langs.languages, labelTranslations,
       });
       return projectDetail(c.projects.byId(p.id)!);
     });

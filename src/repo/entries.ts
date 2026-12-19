@@ -1,6 +1,7 @@
 import { transaction, type DB } from "../db.js";
 import type { Category } from "../content/style.js";
 import { audienceJson, inAudience, readAudience, type Attributes, type Audience } from "../content/audience.js";
+import { normalizeLocale, pickLocale } from "../content/i18n.js";
 
 export interface Entry {
   id: number; project_id: number; title: string; summary: string; body_md: string; body_html: string;
@@ -21,7 +22,20 @@ export interface Entry {
   /** Who it's for (JSON rules on the host's user attributes); null: everyone. */
   audience: string | null;
 }
-export interface EntryWithStats extends Entry { seen_count: number; opened_count: number; clicked_count: number }
+export interface EntryWithStats extends Entry {
+  seen_count: number; opened_count: number; clicked_count: number;
+  /** The languages it has a translation in, comma-separated ("" for none). */
+  translated: string;
+}
+
+/** An update in another of its project's languages. Empty summary and body: the original's. */
+export interface Translation {
+  locale: string; title: string; summary: string; body_md: string; body_html: string;
+  /** Empty or null: the language's default button text. */
+  cta_label: string | null;
+  updated_at: number;
+}
+export type TranslationInput = Omit<Translation, "locale" | "updated_at">;
 export interface FeedEntry {
   id: number; title: string; summary: string; body_html: string; category: Category;
   published_at: number; seen: boolean; opened: boolean;
@@ -77,7 +91,8 @@ export class EntryRepo {
       SELECT e.*,
         (SELECT COUNT(*) FROM entry_views v WHERE v.entry_id = e.id) AS seen_count,
         (SELECT COUNT(*) FROM entry_views v WHERE v.entry_id = e.id AND v.opened_at IS NOT NULL) AS opened_count,
-        (SELECT COUNT(*) FROM entry_views v WHERE v.entry_id = e.id AND v.clicked_at IS NOT NULL) AS clicked_count
+        (SELECT COUNT(*) FROM entry_views v WHERE v.entry_id = e.id AND v.clicked_at IS NOT NULL) AS clicked_count,
+        COALESCE((SELECT group_concat(t.locale, ',') FROM entry_translations t WHERE t.entry_id = e.id), '') AS translated
       FROM entries e WHERE e.project_id = ? AND e.${OWN_PROJECT}
       ORDER BY COALESCE(e.published_at, e.updated_at) DESC, e.id DESC`).all(projectId, this.tenantId) as unknown as EntryWithStats[];
   }
@@ -131,13 +146,46 @@ export class EntryRepo {
     this.db.prepare(`DELETE FROM entries WHERE project_id = ? AND id = ? AND ${OWN_PROJECT}`).run(projectId, id, this.tenantId);
   }
 
+  /** An entry's translations, by language. */
+  translations(projectId: number, id: number): Record<string, Translation> {
+    if (!this.byId(projectId, id)) return {};
+    const rows = this.db.prepare("SELECT locale, title, summary, body_md, body_html, cta_label, updated_at FROM entry_translations WHERE entry_id = ? ORDER BY locale")
+      .all(id) as unknown as Translation[];
+    return Object.fromEntries(rows.map((r) => [r.locale, r]));
+  }
+
+  /**
+   * Saves translations of one entry: a language given a translation gets it,
+   * one given null loses it, the rest stay. Languages must be valid tags.
+   */
+  setTranslations(projectId: number, id: number, changes: Record<string, TranslationInput | null>): void {
+    if (!this.byId(projectId, id)) return;
+    const save = this.db.prepare(`
+      INSERT INTO entry_translations (entry_id, locale, title, summary, body_md, body_html, cta_label, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (entry_id, locale) DO UPDATE SET title = excluded.title, summary = excluded.summary, body_md = excluded.body_md,
+        body_html = excluded.body_html, cta_label = excluded.cta_label, updated_at = excluded.updated_at`);
+    const drop = this.db.prepare("DELETE FROM entry_translations WHERE entry_id = ? AND locale = ?");
+    transaction(this.db, () => {
+      for (const [tag, t] of Object.entries(changes)) {
+        const locale = normalizeLocale(tag);
+        if (!locale) throw new Error(`Not a language tag: ${tag}`);
+        if (t === null) drop.run(id, locale);
+        else save.run(id, locale, t.title, t.summary, t.body_md, t.body_html, t.cta_label || null, Date.now());
+      }
+    });
+  }
+
   /** Stores imported entries all at once: if one fails, none are kept. Oldest first, so ids follow dates. */
-  importMany(projectId: number, authorId: number | null, items: EntryInput[]): number {
+  importMany(projectId: number, authorId: number | null, items: (EntryInput & { translations?: Record<string, TranslationInput> })[]): number {
     const sorted = [...items].sort((a, b) => (a.published_at ?? Infinity) - (b.published_at ?? Infinity));
     // Imports are history: they never trigger publish notifications.
     const notified = this.db.prepare("UPDATE entries SET notified_at = ? WHERE id = ?");
     return transaction(this.db, () => {
-      for (const e of sorted) notified.run(Date.now(), this.create(projectId, authorId, e));
+      for (const e of sorted) {
+        const id = this.create(projectId, authorId, e);
+        notified.run(Date.now(), id);
+        if (e.translations && Object.keys(e.translations).length) this.setTranslations(projectId, id, e.translations);
+      }
       return sorted.length;
     });
   }
@@ -271,6 +319,36 @@ export class FeedRepo {
       FROM entries e JOIN projects p ON p.id = e.project_id WHERE ${IN_PROJECTS} AND e.id = ? AND ${LIVE} AND e.audience IS NULL`)
       .get(ids(projectIds), id, now, now) as (Omit<PublicEntry, "pinned"> & { pinned: number }) | undefined;
     return e && { ...e, pinned: e.pinned === 1 };
+  }
+
+  /**
+   * Puts each entry in the best language for these preferences (in order)
+   * that its project has and it has a translation in; others stay as written.
+   * A translation's empty summary or body keeps the original's; its button
+   * text, if empty, is the language's default (the widget's "Learn more").
+   */
+  translate<T extends { id: number; title: string; summary: string; body_html: string }>(list: T[], requested: readonly string[],
+    button: (e: T, label: string | null) => T = (e) => e): T[] {
+    if (list.length === 0 || requested.length === 0) return list;
+    const rows = this.db.prepare(`
+      SELECT t.entry_id, t.locale, t.title, t.summary, t.body_md, t.body_html, t.cta_label, p.language, p.languages
+      FROM entry_translations t JOIN entries e ON e.id = t.entry_id JOIN projects p ON p.id = e.project_id
+      WHERE t.entry_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(list.map((e) => e.id))) as unknown as
+      { entry_id: number; locale: string; title: string; summary: string; body_md: string; body_html: string; cta_label: string | null; language: string; languages: string }[];
+    if (rows.length === 0) return list;
+    const byEntry = new Map<number, typeof rows>();
+    for (const r of rows) byEntry.set(r.entry_id, [...(byEntry.get(r.entry_id) ?? []), r]);
+    return list.map((e) => {
+      const ts = byEntry.get(e.id);
+      if (!ts) return e;
+      let langs: string[] = [];
+      try { langs = (JSON.parse(ts[0]!.languages) as unknown[]).map(normalizeLocale).filter((l): l is string => !!l); } catch { /* none */ }
+      const offered = ts.filter((t) => langs.includes(t.locale));
+      const pick = pickLocale(requested, [normalizeLocale(ts[0]!.language) ?? "en", ...offered.map((t) => t.locale)]);
+      const t = offered.find((x) => x.locale === pick);
+      if (!t) return e;
+      return button({ ...e, title: t.title, summary: t.summary || e.summary, body_html: t.body_md.trim() ? t.body_html : e.body_html }, t.cta_label);
+    });
   }
 
   /**

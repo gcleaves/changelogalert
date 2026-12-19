@@ -57,6 +57,7 @@ function init(opts: Options): PublicWidget | null {
     refresh: async () => later((w) => void w.refresh()),
     markAllRead: () => later((w) => w.markAllRead()),
     identify: async (u) => later((w) => void w.identify(u)),
+    setLocale: async (l) => later((w) => void w.setLocale(l)),
     on: (ev, fn) => { let off = () => {}; later((w) => { off = w.on(ev, fn); }); return () => off(); },
     destroy: () => later((w) => w.destroy()),
     setTheme: (t) => later((w) => w.setTheme(t)),
@@ -95,6 +96,7 @@ function fromScriptTags(): void {
       // Attributes stay as written: the exact JSON text the host's server signed.
       user: userId ? { id: userId, hash: d.userHash, attributes: d.userAttributes, attributesHash: d.userAttributesHash } : undefined,
       attributes: d.attributes,
+      locale: d.locale,
       position: d.position as Options["position"],
       unreadStyle: d.unreadStyle === "dot" || d.unreadStyle === "count" ? d.unreadStyle : undefined,
     });

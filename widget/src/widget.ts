@@ -102,7 +102,7 @@ export class Widget implements PublicWidget {
 
   constructor(private opts: Options, private apiBase: string) {
     this.variant = VARIANTS.includes(opts.variant as Variant) ? (opts.variant as Variant) : "launcher";
-    this.api = new Api(apiBase, opts.project, opts.user, opts.preview, opts.attributes);
+    this.api = new Api(apiBase, opts.project, opts.user, opts.preview, opts.attributes, typeof opts.locale === "string" ? opts.locale : undefined);
 
     this.host = document.createElement("div");
     this.host.setAttribute("data-changelog-alert", this.variant);
@@ -170,6 +170,8 @@ export class Widget implements PublicWidget {
       }
       this.theme = feed.theme;
       this.labels = feed.labels;
+      // Screen readers and hyphenation follow the language shown, not the host page's.
+      if (typeof feed.locale === "string") this.root.setAttribute("lang", feed.locale); else this.root.removeAttribute("lang");
       this.customCss = typeof feed.customCss === "string" ? feed.customCss : "";
       this.applyThemeStyles();
       this.render();
@@ -217,6 +219,11 @@ export class Widget implements PublicWidget {
     this.flush();
     this.api.setUser(user ?? undefined);
     this.dismissed.clear();
+    await this.refresh();
+  }
+
+  async setLocale(locale: string | null): Promise<void> {
+    this.api.setLocale(locale ?? undefined);
     await this.refresh();
   }
 
@@ -367,8 +374,19 @@ export class Widget implements PublicWidget {
     return this.labels[key] ?? e.category;
   }
 
+  /**
+   * Dates in the language shown; in the browser's own variant of it if it has
+   * one (en-GB's day-month order for "en"), else the browser's language.
+   */
   private formatDate(ms: number): string {
-    try { return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }); } catch { return ""; }
+    const shown = this.feed?.locale;
+    const browser = typeof navigator !== "undefined" ? navigator.language : undefined;
+    const same = shown && browser && browser.split("-")[0]!.toLowerCase() === shown.split("-")[0]!.toLowerCase();
+    const locale = shown ? (same && !shown.includes("-") ? browser : shown) : undefined;
+    const opts = { year: "numeric", month: "short", day: "numeric" } as const;
+    try { return new Date(ms).toLocaleDateString(locale, opts); } catch {
+      try { return new Date(ms).toLocaleDateString(undefined, opts); } catch { return ""; }
+    }
   }
 
   /** One entry: summary always visible, full description expands in place. */

@@ -45,6 +45,8 @@ export interface Entry {
 
 export interface Feed {
   project: { name: string };
+  /** The language of the labels and of translated updates; missing from older servers' feeds. */
+  locale?: string;
   theme: Theme; labels: Labels; customCss: string;
   entries: Entry[]; unreadCount: number;
   /** On plans that show it: where "Powered by Changelog Alert" links to. */
@@ -73,6 +75,11 @@ export interface Options {
   user?: UserIdentity;
   /** For visitors your app hasn't identified: attributes (unsigned) such as { locale: "es" }. */
   attributes?: Attributes | string;
+  /**
+   * The language to show, such as "es" or "pt-BR", if the project has it.
+   * Without it: the user's "locale" attribute, then the page's lang, then the browser's languages.
+   */
+  locale?: string;
   /** Base URL of the Changelog Alert server; defaults to where widget.js came from. */
   apiBase?: string;
   limit?: number;
@@ -96,6 +103,8 @@ export interface PublicWidget {
   refresh(): Promise<void>;
   markAllRead(): void;
   identify(user: UserIdentity | null): Promise<void>;
+  /** Shows another language (null: as without the locale option), e.g. when the app's language changes. */
+  setLocale(locale: string | null): Promise<void>;
   on(event: WidgetEvent, fn: (detail?: unknown) => void): () => void;
   destroy(): void;
   /** Preview helpers used by the dashboard. */

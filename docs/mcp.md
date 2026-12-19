@@ -9,16 +9,16 @@ The endpoint is part of the server: nothing extra to run or deploy.
 | Tool | What it does |
 | --- | --- |
 | `list_projects` | Every project with its id, slug and number of changes |
-| `get_project` | A project's widget settings, embed details and read statistics |
-| `list_changes` | A project's changes with status (draft, scheduled, published) and seen/opened counts |
-| `get_change` | One change in full, with its Markdown description |
+| `get_project` | A project's widget settings, languages, embed details and read statistics |
+| `list_changes` | A project's changes with status (draft, scheduled, published), seen/opened counts and `missing_translations` |
+| `get_change` | One change in full, with its Markdown description and translations |
 | `list_collections` | Collections (several projects' changes in one widget) with their projects, key and public page. Collections are managed in the dashboard |
-| `create_change` | Writes a change; a draft unless `publish` is true; `publish_at` schedules it (or, in the past, backdates it); `show_as_new: false` adds a past change without alerting anyone; `button_text` / `button_link` add a button, `pinned` lists it first, `ends_at` stops showing it at a date; `audience` shows it only to users whose attributes match (`{ match: "all" \| "any", rules: [{ attribute, op, value }] }`) |
-| `update_change` | Edits title, summary, description, category, button, `pinned`, `ends_at`, `audience` or `show_as_new` without changing the status (`null` clears the button, end date or audience) |
+| `create_change` | Writes a change; a draft unless `publish` is true; `publish_at` schedules it (or, in the past, backdates it); `show_as_new: false` adds a past change without alerting anyone; `button_text` / `button_link` add a button, `pinned` lists it first, `ends_at` stops showing it at a date; `audience` shows it only to users whose attributes match (`{ match: "all" \| "any", rules: [{ attribute, op, value }] }`); `translations` adds it in the project's other languages (`{ "es": { title, summary, body_markdown, button_text } }`) |
+| `update_change` | Edits title, summary, description, translations, category, button, `pinned`, `ends_at`, `audience` or `show_as_new` without changing the status (`null` clears the button, end date or audience, or a language's translation; fields left out of a translation are kept) |
 | `publish_change` / `unpublish_change` | Puts a change in users' widgets, or takes it out |
 | `show_change_again` | Makes a published change unread for every user again (announcing one with `show_as_new: false`); seen and opened counts are kept |
 | `delete_change` | Deletes a change and its statistics (marked destructive, so clients ask first) |
-| `create_project` / `update_project` | Creates a project; changes name, slug, allowed origins, identity requirement, public page, theme, texts or custom CSS. Webhooks are set in the dashboard only |
+| `create_project` / `update_project` | Creates a project; changes name, slug, allowed origins, identity requirement, public page, theme, texts, `language`, `languages`, `label_translations` (widget texts per other language) or custom CSS. Webhooks are set in the dashboard only |
 
 Deleting projects, rotating keys, seeing the identity secret and managing admins are deliberately left out: they stay in the dashboard.
 

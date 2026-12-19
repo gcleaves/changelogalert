@@ -316,6 +316,25 @@ const MIGRATIONS: Migration[] = [
   );
   CREATE INDEX collection_projects_project ON collection_projects (project_id);
   `,
+  // 13: Languages. A project's updates are written in its language; it can have
+  // others, with a translation per update and widget texts per language (only
+  // those changed from the built-in ones are stored).
+  `
+  ALTER TABLE projects ADD COLUMN language TEXT NOT NULL DEFAULT 'en';
+  ALTER TABLE projects ADD COLUMN languages TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE projects ADD COLUMN label_translations TEXT NOT NULL DEFAULT '{}';
+  CREATE TABLE entry_translations (
+    entry_id   INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    locale     TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    summary    TEXT NOT NULL DEFAULT '',   -- empty: the original's
+    body_md    TEXT NOT NULL DEFAULT '',   -- empty: the original's
+    body_html  TEXT NOT NULL DEFAULT '',
+    cta_label  TEXT,                       -- empty: the language's default button text
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (entry_id, locale)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 /** The schema version this code migrates databases to. */

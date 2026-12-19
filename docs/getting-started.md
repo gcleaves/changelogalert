@@ -72,6 +72,7 @@ Then turn on **Settings & style → Security → Require identity verification**
 ## What next
 
 - **Look:** colours, font, position, the unread indicator and category pills under **Settings & style → Theme**, with a live preview. Every label is editable under **Text**, to match your app's wording or language. See [Styling](../README.md#styling).
+- **Other languages:** **Settings & style → Languages**, then translate each update under **Translations**. See [Languages](../README.md#languages).
 - **A public changelog page and RSS feed:** **Settings & style → Public page**. Off until you turn it on.
 - **Tell your team:** **Settings & style → Notifications** sends each new update to Slack, Microsoft Teams, Discord or any webhook.
 - **Updates for some users only:** send attributes such as the user's plan, and give an update an **Audience**. See [Showing updates to some users](../README.md#showing-updates-to-some-users).

@@ -75,26 +75,30 @@ function localDatetime() {
   });
 }
 
+/** Write/Preview tabs on each Markdown field (an update's, and one per translation). */
 function markdownEditor() {
-  const src = document.querySelector<HTMLTextAreaElement>("[data-md-source]");
-  const preview = document.querySelector<HTMLElement>("[data-md-preview]");
-  if (!src || !preview) return;
-  document.querySelectorAll<HTMLButtonElement>("[data-md-tab]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const showPreview = btn.dataset.mdTab === "preview";
-      document.querySelectorAll<HTMLButtonElement>("[data-md-tab]").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      src.hidden = showPreview;
-      preview.hidden = !showPreview;
-      if (showPreview) {
-        preview.textContent = "Rendering…";
-        try {
-          const { html } = await postJson<{ html: string }>(`${base}/api/markdown-preview`, { source: src.value });
-          if (html.trim()) setSanitizedHtml(preview, html);
-          else preview.textContent = "Nothing to preview.";
-        } catch {
-          preview.textContent = "Preview failed.";
+  document.querySelectorAll<HTMLElement>(".md-editor").forEach((editor) => {
+    const src = editor.querySelector<HTMLTextAreaElement>("[data-md-source]");
+    const preview = editor.querySelector<HTMLElement>("[data-md-preview]");
+    if (!src || !preview) return;
+    const tabs = editor.querySelectorAll<HTMLButtonElement>("[data-md-tab]");
+    tabs.forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const showPreview = btn.dataset.mdTab === "preview";
+        tabs.forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+        src.hidden = showPreview;
+        preview.hidden = !showPreview;
+        if (showPreview) {
+          preview.textContent = "Rendering…";
+          try {
+            const { html } = await postJson<{ html: string }>(`${base}/api/markdown-preview`, { source: src.value });
+            if (html.trim()) setSanitizedHtml(preview, html);
+            else preview.textContent = "Nothing to preview.";
+          } catch {
+            preview.textContent = "Preview failed.";
+          }
         }
-      }
+      });
     });
   });
 }
@@ -138,7 +142,7 @@ function bulkActions() {
       const n = items.filter((i) => i.checked).length;
       if (ask && !confirm(ask.replace("{n}", plural(n)))) e.preventDefault();
     });
-    // One "ids" field: the server's form parser takes at most 200 fields.
+    // One "ids" field: the server's form parser takes at most 1,000 fields.
     form.addEventListener("formdata", (e) => {
       const ids = e.formData.getAll("ids");
       e.formData.delete("ids");
@@ -284,6 +288,7 @@ function settingsPreview() {
   const target = stage?.querySelector<HTMLElement>("[data-preview-target]");
   const trigger = document.querySelector<HTMLButtonElement>("#cla-preview-trigger");
   const select = document.querySelector<HTMLSelectElement>("[data-preview-variant]");
+  const localeSelect = document.querySelector<HTMLSelectElement>("[data-preview-locale]");
   const cssEditor = document.querySelector<HTMLTextAreaElement>("[data-css-editor]");
   const cssErrors = document.querySelector<HTMLElement>("[data-css-errors]");
   if (!form || !stage || !target || !select) return;
@@ -312,6 +317,7 @@ function settingsPreview() {
       variant,
       target: variant === "inline" ? target : variant === "badge" ? "#cla-preview-trigger" : undefined,
       preview: { feedUrl: `${base}/api/preview/${stage.dataset.projectId}/feed` },
+      locale: localeSelect?.value,
       onReady: (w: PublicWidget) => apply(w),
     });
   };
@@ -321,7 +327,17 @@ function settingsPreview() {
     const theme = readGroup("theme");
     for (const box of form.querySelectorAll<HTMLInputElement>("[data-follow-box]")) if (box.checked) theme[box.value] = "";
     w.setTheme(theme as never);
-    w.setLabels(readGroup("labels") as never);
+    // The texts of the language previewed: the project's own, or another's (an empty field shows its grey default).
+    const other = localeSelect && localeSelect.selectedIndex > 0 ? localeSelect.value : null;
+    if (other) {
+      const texts: Record<string, string> = {};
+      form.querySelectorAll<HTMLInputElement>(`[name^="labelsFor.${CSS.escape(other)}."]`).forEach((el) => {
+        texts[el.name.slice(`labelsFor.${other}.`.length)] = el.value || el.placeholder;
+      });
+      w.setLabels(texts as never);
+    } else {
+      w.setLabels(readGroup("labels") as never);
+    }
     if (cssOk && cssEditor) w.setCustomCss(cssEditor.value);
   };
 
@@ -346,6 +362,7 @@ function settingsPreview() {
     if (t instanceof HTMLSelectElement && t.name === "theme.position") mount(); else apply();
   });
   select.addEventListener("change", mount);
+  localeSelect?.addEventListener("change", mount);
   if (window.ChangelogAlert) mount(); else window.addEventListener("load", mount, { once: true });
 }
 
