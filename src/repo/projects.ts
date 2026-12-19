@@ -1,12 +1,14 @@
 import type { DB } from "../db.js";
 import { parseLabels, parseTheme, type Labels, type Theme } from "../content/style.js";
 import { randomToken } from "../security/tokens.js";
+import { normalizeLocale } from "../content/i18n.js";
 
 interface ProjectRow {
   id: number; tenant_id: number; slug: string; name: string; public_key: string; identity_secret: string;
   require_identity: number; allowed_origins: string; theme: string; labels: string;
   custom_css: string; created_at: number; updated_at: number;
   public_page: number; webhooks: string; webhook_secret: string | null; webhook_status: string | null;
+  language: string; languages: string; label_translations: string;
 }
 
 /** The outcome of the last publish notification, per webhook. */
@@ -23,6 +25,12 @@ export interface Project {
   /** Signs notifications to generic webhooks; made when the first webhook is saved. */
   webhookSecret: string | null;
   webhookStatus: WebhookStatus | null;
+  /** The language its updates are written in, and its labels' language. */
+  language: string;
+  /** Other languages, each with translations of updates and its own widget texts. */
+  languages: string[];
+  /** Widget texts changed per other language (the rest are built in). */
+  labelTranslations: Record<string, Partial<Labels>>;
 }
 
 function hydrate(r: ProjectRow): Project {
@@ -37,6 +45,9 @@ function hydrate(r: ProjectRow): Project {
     webhooks: safeJson<string[]>(r.webhooks, []).filter((u) => typeof u === "string"),
     webhookSecret: r.webhook_secret,
     webhookStatus: r.webhook_status ? safeJson<WebhookStatus | null>(r.webhook_status, null) : null,
+    language: normalizeLocale(r.language) ?? "en",
+    languages: safeJson<unknown[]>(r.languages, []).map(normalizeLocale).filter((l): l is string => !!l),
+    labelTranslations: safeJson<Record<string, Partial<Labels>>>(r.label_translations, {}),
   };
 }
 
@@ -53,6 +64,7 @@ export interface ProjectSettings {
   theme: Theme; labels: Labels; customCss: string;
   /** Left out: kept as they are. */
   publicPage?: boolean; webhooks?: string[];
+  language?: string; languages?: string[]; labelTranslations?: Record<string, Partial<Labels>>;
 }
 
 /** One tenant's projects. Every query is limited to that tenant. */
@@ -95,11 +107,15 @@ export class ProjectRepo {
       UPDATE projects SET name = ?, slug = ?, require_identity = ?, allowed_origins = ?,
         theme = ?, labels = ?, custom_css = ?, public_page = COALESCE(?, public_page), webhooks = COALESCE(?, webhooks),
         webhook_secret = CASE WHEN ? = 1 AND webhook_secret IS NULL THEN ? ELSE webhook_secret END,
+        language = COALESCE(?, language), languages = COALESCE(?, languages), label_translations = COALESCE(?, label_translations),
         updated_at = ? WHERE tenant_id = ? AND id = ?`)
       .run(s.name, s.slug, s.requireIdentity ? 1 : 0, JSON.stringify(s.allowedOrigins),
         JSON.stringify(s.theme), JSON.stringify(s.labels), s.customCss,
         s.publicPage === undefined ? null : s.publicPage ? 1 : 0, s.webhooks === undefined ? null : JSON.stringify(s.webhooks),
-        s.webhooks?.length ? 1 : 0, newWebhookSecret(), Date.now(), this.tenantId, id);
+        s.webhooks?.length ? 1 : 0, newWebhookSecret(),
+        s.language ?? null, s.languages === undefined ? null : JSON.stringify(s.languages),
+        s.labelTranslations === undefined ? null : JSON.stringify(s.labelTranslations),
+        Date.now(), this.tenantId, id);
   }
   rotateWebhookSecret(id: number): void {
     this.db.prepare("UPDATE projects SET webhook_secret = ?, updated_at = ? WHERE tenant_id = ? AND id = ?").run(newWebhookSecret(), Date.now(), this.tenantId, id);

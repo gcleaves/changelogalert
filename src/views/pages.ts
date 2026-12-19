@@ -10,6 +10,8 @@ import type { Entry, EntryWithStats } from "../repo/entries.js";
 import { audienceSummary, readAudience } from "../content/audience.js";
 import type { Project } from "../repo/projects.js";
 import { html, trustedHtml, type SafeHtml } from "./html.js";
+import { BUILTIN_LABELS, builtinLabels, languageName } from "../content/i18n.js";
+import type { TranslationFields } from "../content/translations.js";
 import { csrfField, errorList, isoTime } from "./layout.js";
 import { tenantBase, tp } from "./paths.js";
 
@@ -251,7 +253,7 @@ ${o.entries.length === 0
       <td class="check"><input type="checkbox" name="ids" value="${e.id}" data-bulk-item aria-label="Select ${e.title}"></td>
       <td><a href="${tp(`/projects/${p.id}/entries/${e.id}`)}"><strong>${e.title}</strong></a>
         <span class="cat cat-${e.category}">${p.labels[`cat_${e.category}` as keyof Labels]}</span>
-        <div class="muted small clamp">${e.summary}</div></td>
+        <div class="muted small clamp">${e.summary}</div>${missingTranslations(p, e)}</td>
       <td>${statusBadge(e)}${e.audience ? html`<div class="muted small audience-note" title="Only users who match: ${audienceLine(e.audience)}">for: ${audienceLine(e.audience)}</div>` : ""}${e.pinned ? html`<div class="muted small">pinned</div>` : ""}${e.quiet ? html`<div class="muted small" title="Never shown as new: listed as already seen">not shown as new</div>` : ""}</td>
       <td>${isoTime(e.published_at)}${e.shown_again_at ? html`<div class="muted small">shown again ${isoTime(e.shown_again_at)}</div>` : ""}${e.expires_at ? html`<div class="muted small">until ${isoTime(e.expires_at)}</div>` : ""}</td>
       <td class="num">${e.seen_count}</td>
@@ -295,6 +297,50 @@ export interface EntryFormValues {
   pinned: boolean; expires_at: number | null; cta_label: string; cta_url: string;
   /** The audience rules as the editor writes them, one per line; empty: everyone. */
   audience_text: string; audience_match: "all" | "any";
+  /** Per other language of the project; missing: not translated. */
+  translations: Record<string, TranslationFields>;
+}
+
+/** "Not in: fr, de" under an update the project's other languages lack. */
+function missingTranslations(p: Project, e: EntryWithStats): SafeHtml | string {
+  if (!p.languages.length) return "";
+  const have = e.translated ? e.translated.split(",") : [];
+  const missing = p.languages.filter((l) => !have.includes(l));
+  return missing.length ? html`<div class="muted small" title="${missing.map(languageName).join(", ")}: shown in ${languageName(p.language)}">not in: ${missing.join(", ")}</div>` : "";
+}
+
+/** The translations part of the update form: one block per other language. */
+function translationFields(p: Project, v: EntryFormValues): SafeHtml {
+  if (!p.languages.length) {
+    return html`<p class="muted small">Written in ${languageName(p.language)}. To translate updates, add languages in <a href="${tp(`/projects/${p.id}/settings#languages`)}">Settings</a>.</p>`;
+  }
+  return html`<fieldset class="stack translations" id="translations">
+    <legend>Translations <small class="muted">The fields above are in ${languageName(p.language)}. Users whose language has a translation see it; others see the update as written. An empty summary or description shows the original's.</small></legend>
+    ${p.languages.map((l) => {
+      const t = v.translations[l] ?? { title: "", summary: "", body_md: "", cta_label: "" };
+      const done = !!t.title;
+      // Closed unless it was typed but can't be saved yet (no title): the error list names it.
+      const half = !done && !!(t.summary || t.body_md.trim() || t.cta_label);
+      const learnMore = builtinLabels(l)?.learnMore ?? p.labelTranslations[l]?.learnMore ?? p.labels.learnMore;
+      return html`<details class="translation" ${half ? trustedHtml("open") : ""}>
+      <summary><strong>${languageName(l)}</strong> <span class="muted small">${done ? "translated" : "not translated"}</span></summary>
+      <div class="stack" lang="${l}">
+        <label>Title <input name="tr.${l}.title" maxlength="140" value="${t.title}" autocomplete="off"></label>
+        <label>Summary <textarea name="tr.${l}.summary" maxlength="280" rows="2">${t.summary}</textarea></label>
+        <div class="md-editor">
+          <div class="md-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected="true" data-md-tab="write">Write</button>
+            <button type="button" role="tab" aria-selected="false" data-md-tab="preview">Preview</button>
+            <span class="muted small">Description, in Markdown.</span>
+          </div>
+          <textarea name="tr.${l}.body_md" rows="8" maxlength="50000" class="mono" data-md-source>${t.body_md}</textarea>
+          <div class="md-preview entry-body" data-md-preview hidden></div>
+        </div>
+        <label>Button text <input name="tr.${l}.cta_label" maxlength="40" value="${t.cta_label}" placeholder="${learnMore}" autocomplete="off"></label>
+      </div>
+    </details>`;
+    })}
+  </fieldset>`;
 }
 
 export function entryFormPage(o: { project: Project; entry?: Entry; values: EntryFormValues; errors?: string[]; csrf: string }): SafeHtml {
@@ -347,6 +393,7 @@ ${errorList(o.errors)}
           Updates with an audience never appear on the public page, in RSS or in notifications.</small>
         ${p.requireIdentity ? "" : html`<p class="note small">This project doesn't require identity verification, so users could change the attributes their browser sends and see updates meant for others. Use an audience for relevance, not secrecy, or turn on <a href="${tp(`/projects/${p.id}/settings#security`)}">Require identity verification</a>: your server then signs the attributes.</p>`}
       </fieldset>
+      ${translationFields(p, v)}
     </div>
     <aside class="stack card">
       <label>Category
@@ -398,6 +445,10 @@ export interface SettingsValues {
   name: string; slug: string; requireIdentity: boolean; allowedOrigins: string;
   theme: Theme; labels: Labels; customCss: string;
   publicPage: boolean; webhooks: string;
+  /** The project's language, and its other languages as typed (comma-separated). */
+  language: string; languages: string;
+  /** Texts changed per other language. */
+  labelTranslations: Record<string, Partial<Labels>>;
 }
 
 const LABEL_FIELDS: [keyof Labels, string][] = [
@@ -447,6 +498,20 @@ ${errorList(o.errors)}
       <label>Name <input name="name" required maxlength="80" value="${v.name}"></label>
       <label>Slug <input name="slug" required maxlength="48" pattern="[a-z0-9][a-z0-9\\-]{1,47}" value="${v.slug}"></label>
     </div>
+  </section>
+
+  <section class="card stack" id="languages">
+    <h2>Languages</h2>
+    <p class="muted small">Write updates in the project's language. Add other languages to translate each update and the widget's texts. The widget shows the language that best matches the one your app asks for (see Embed), the page's language or the browser's; updates with no translation in it show as written.</p>
+    <div class="row wrap">
+      <label>Written in <input name="language" required maxlength="35" value="${v.language}" class="mono" list="cla-languages" autocomplete="off"></label>
+      <div class="grow lang-field" data-lang-picker>
+        <label for="cla-other-languages">Other languages</label>
+        <input id="cla-other-languages" name="languages" maxlength="400" value="${v.languages}" class="mono" list="cla-languages" placeholder="es, fr, pt-BR" autocomplete="off">
+      </div>
+    </div>
+    <small class="muted">Pick a language or type its tag, such as <code>es</code>, <code>fr</code> or <code>pt-BR</code>. The widget's texts come translated in ${Object.keys(BUILTIN_LABELS).map(languageName).map((n) => n.replace(/ \(.*\)$/, "")).join(", ")}; for other languages, fill them in under Text after saving.</small>
+    <datalist id="cla-languages">${Object.keys(BUILTIN_LABELS).map((l) => html`<option value="${l}">${languageName(l)}</option>`)}</datalist>
   </section>
 
   <section class="card stack" id="public-page">
@@ -525,11 +590,25 @@ ${errorList(o.errors)}
     <div class="errors" data-css-errors hidden></div>
   </section>
 
-  <section class="card stack">
+  <section class="card stack" id="text">
     <h2>Text</h2>
+    ${p.languages.length ? html`<h3>${languageName(p.language)}</h3>` : ""}
     <div class="row wrap labels">
       ${LABEL_FIELDS.map(([k, label]) => html`<label>${label}<input name="labels.${k}" maxlength="60" value="${v.labels[k]}"></label>`)}
     </div>
+    ${p.languages.map((l) => {
+      const builtIn = builtinLabels(l);
+      const changed = v.labelTranslations[l] ?? {};
+      return html`<details class="label-language" ${builtIn ? "" : trustedHtml("open")}>
+      <summary><strong>${languageName(l)}</strong> <span class="muted small">${builtIn
+        ? `built in${Object.keys(changed).length ? `, ${Object.keys(changed).length} changed` : ""}`
+        : "no built-in texts: fill these in, or the widget shows the ones above"}</span></summary>
+      <p class="muted small">Leave a text empty to use the one shown in grey.</p>
+      <div class="row wrap labels" lang="${l}">
+        ${LABEL_FIELDS.map(([k, label]) => html`<label>${label}<input name="labelsFor.${l}.${k}" maxlength="60" value="${changed[k] ?? ""}" placeholder="${(builtIn ?? v.labels)[k]}"></label>`)}
+      </div>
+    </details>`;
+    })}
   </section>
 
   <div class="sticky-actions"><button type="submit" class="primary">Save settings</button></div>
@@ -545,6 +624,7 @@ ${errorList(o.errors)}
         <option value="banner">Banner</option>
         <option value="badge">Badge</option>
       </select>
+      ${p.languages.length ? html`<select data-preview-locale aria-label="Preview language">${[p.language, ...p.languages].map((l) => html`<option value="${l}">${languageName(l)}</option>`)}</select>` : ""}
     </div>
     <p class="muted small">Uses this project's published updates. Edits apply before you save. Nothing is recorded as seen.</p>
     <div class="preview-stage" data-preview-stage data-project-key="${p.publicKey}" data-project-id="${p.id}">
@@ -673,6 +753,7 @@ ${tag(`data-variant="banner" data-target="#whats-new"`)}
     // w.markAllRead();
     // w.refresh();                      re-fetch (also every 5 minutes and when the tab regains focus)
     // w.identify({ id: "USER_ID", hash: "HASH" });  switch user after sign-in; identify(null) for anonymous
+    // w.setLocale("es");                language to show, when your app's changes (also the locale option, or data-locale)
     // w.on("unread", function (n) {});  events: ready, unread, open, close, entry:open, entry:click, error
     // w.destroy();
   });

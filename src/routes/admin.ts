@@ -1,7 +1,9 @@
 import express, { type Request, type Response, Router } from "express";
 import { z } from "zod";
 import { renderMarkdown, plainText } from "../content/markdown.js";
-import { CATEGORIES, FOLLOWING_COLORS, LabelsSchema, ThemeSchema, validateCustomCss, type Category } from "../content/style.js";
+import { builtinLabels, LabelOverridesSchema, parseLanguages, relabel } from "../content/i18n.js";
+import { cleanTranslation, translationInput, translationProblems, type TranslationFields } from "../content/translations.js";
+import { CATEGORIES, FOLLOWING_COLORS, LabelsSchema, ThemeSchema, validateCustomCss, type Category, type Labels } from "../content/style.js";
 import type { Admin, SessionRepo } from "../repo/admins.js";
 import { MAX_BULK, type BulkChanged, type Entry, type FeedRepo } from "../repo/entries.js";
 import type { TenantRepos } from "../repo/index.js";
@@ -32,7 +34,7 @@ import type { Collection } from "../repo/collections.js";
 import { runWithTenantBase, tp } from "../views/paths.js";
 import type { Tenant } from "../repo/tenants.js";
 import type { SafeHtml } from "../views/html.js";
-import { feedPayload, type WidgetPlanFor } from "./widgetApi.js";
+import { feedLocales, feedPayload, withButton, type WidgetPlanFor } from "./widgetApi.js";
 import type { DashboardHelpers, Extensions } from "../extensions.js";
 import { clientIp } from "../security/clientIp.js";
 import type { Outbox } from "../email/mailer.js";
@@ -83,6 +85,31 @@ function intParam(req: Request, name: string): number | null {
   return /^\d{1,12}$/.test(s) ? Number(s) : null;
 }
 
+/**
+ * Texts per other language from `labelsFor.<lang>.<key>` fields: only those
+ * of the project's languages, and only ones changed from the built-in text.
+ */
+function labelOverrides(fields: Record<string, unknown>, languages: string[], saved: Record<string, Partial<Labels>>):
+  { ok: true; value: Record<string, Partial<Labels>> } | { ok: false; errors: string[] } {
+  const nested: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    const dot = k.lastIndexOf(".");
+    if (dot < 1) continue;
+    const lang = k.slice(0, dot);
+    if (!languages.includes(lang)) continue;
+    (nested[lang] ??= {})[k.slice(dot + 1)] = v;
+  }
+  // A language with no fields on the form (just added, or an older page) keeps what's saved.
+  for (const l of languages) if (!nested[l] && saved[l]) nested[l] = { ...saved[l] };
+  const parsed = LabelOverridesSchema.safeParse(nested);
+  if (!parsed.success) return { ok: false, errors: parsed.error.issues.map((i) => `Text ${i.message}`) };
+  const value = Object.fromEntries(Object.entries(parsed.data).map(([l, o]) => {
+    const builtIn = builtinLabels(l);
+    return [l, Object.fromEntries(Object.entries(o).filter(([k, v]) => !builtIn || builtIn[k as keyof typeof builtIn] !== v))];
+  }).filter(([, o]) => Object.keys(o as object).length));
+  return { ok: true, value };
+}
+
 export function adminRoutes(d: Deps): Router {
   const r = Router();
   const { auth } = d;
@@ -105,7 +132,8 @@ export function adminRoutes(d: Deps): Router {
   const loginEmailLimiter = new RateLimiter(5, 15 * 60_000);
   const writeLimiter = new RateLimiter(300, 60_000);
 
-  r.use(express.urlencoded({ extended: false, limit: "200kb", parameterLimit: 200 }));
+  // Room for an update's translations and a project's texts in up to MAX_LANGUAGES languages.
+  r.use(express.urlencoded({ extended: false, limit: "1mb", parameterLimit: 1000 }));
   // An import carries a whole export file; the general limit stays small everywhere else.
   r.use("/projects/:id/import", express.json({ limit: MAX_IMPORT_BYTES }));
   r.use(express.json({ limit: "200kb" }));
@@ -554,7 +582,7 @@ export function adminRoutes(d: Deps): Router {
 
   const blankEntry = (): pages.EntryFormValues => ({
     title: "", summary: "", body_md: "", category: "new", published_at: null, status: "draft", quiet: false,
-    pinned: false, expires_at: null, cta_label: "", cta_url: "", audience_text: "", audience_match: "all",
+    pinned: false, expires_at: null, cta_label: "", cta_url: "", audience_text: "", audience_match: "all", translations: {},
   });
 
   r.get("/projects/:id/entries/new", (req, res) => {
@@ -575,6 +603,7 @@ export function adminRoutes(d: Deps): Router {
       // Unreadable rules (shown to no one) come back as a rule the admin has to fix or remove.
       audience_text: audience === "invalid" ? "unreadable_audience exists" : audienceText(audience),
       audience_match: audience && audience !== "invalid" ? audience.match : "all",
+      translations: Object.fromEntries(Object.entries(R(res).entries.translations(p.id, e.id)).map(([l, t]) => [l, { title: t.title, summary: t.summary, body_md: t.body_md, cta_label: t.cta_label ?? "" }])),
     } }));
   });
 
@@ -616,15 +645,26 @@ export function adminRoutes(d: Deps): Router {
       const refused = R(res).limits.refuse("audiences");
       if (refused) errors.push(refused);
     }
+    // One block per other language: all empty means no translation (a saved one is removed).
+    const translations: Record<string, TranslationFields> = {};
+    for (const l of p.languages) {
+      const t = cleanTranslation({ title: req.body[`tr.${l}.title`], summary: req.body[`tr.${l}.summary`], body_md: req.body[`tr.${l}.body_md`], cta_label: req.body[`tr.${l}.cta_label`] });
+      if (!t) continue;
+      translations[l] = t;
+      errors.push(...translationProblems(l, t));
+    }
     const values: pages.EntryFormValues = {
       title, summary, body_md, category, published_at, status: publish ? "published" : "draft", quiet, pinned, expires_at, cta_label, cta_url,
-      audience_text, audience_match,
+      audience_text, audience_match, translations,
     };
     if (errors.length) {
       return render(req, res, "Update", pages.entryFormPage({ project: p, entry: existing, values, errors, csrf: auth.csrfToken(req, res) }), { status: 400 });
     }
     const input = { ...values, category, body_html: renderMarkdown(body_md), cta_label: cta_label || null, cta_url: cta_url || null, audience: audience.audience };
     const id = existing ? (R(res).entries.update(p.id, existing.id, input), existing.id) : R(res).entries.create(p.id, me(res).id, input);
+    if (p.languages.length) {
+      R(res).entries.setTranslations(p.id, id, Object.fromEntries(p.languages.map((l) => [l, translations[l] ? translationInput(translations[l]) : null])));
+    }
     const flash = !publish ? "draft" : (published_at ?? 0) > Date.now() ? "scheduled" : "published";
     res.redirect(303, tp(`/projects/${p.id}/entries/${id}?ok=${flash}`));
   };
@@ -640,7 +680,7 @@ export function adminRoutes(d: Deps): Router {
   const sendExport = (req: Request, res: Response, p: Project, entries: Entry[]) => {
     audit(req, res, "entries.exported", { project: p.id, count: entries.length });
     res.set("Content-Disposition", `attachment; filename="${exportFileName(p.slug)}"`);
-    res.type("application/json").send(`${JSON.stringify(exportFile(p, entries), null, 2)}\n`);
+    res.type("application/json").send(`${JSON.stringify(exportFile(p, entries, Date.now(), (id) => R(res).entries.translations(p.id, id)), null, 2)}\n`);
   };
 
   r.get("/projects/:id/export", (req, res) => {
@@ -688,7 +728,7 @@ export function adminRoutes(d: Deps): Router {
   /**
    * One action on the updates ticked in the list. `ids` comes as repeated
    * fields, or joined with commas by the dashboard script (the form parser
-   * takes only 200 fields).
+   * takes only 1,000 fields).
    */
   r.post("/projects/:id/entries/bulk", (req, res) => {
     const p = loadProject(req, res);
@@ -750,6 +790,7 @@ export function adminRoutes(d: Deps): Router {
   const settingsValues = (p: Project): pages.SettingsValues => ({
     name: p.name, slug: p.slug, requireIdentity: p.requireIdentity, allowedOrigins: p.allowedOrigins.join("\n"),
     theme: p.theme, labels: p.labels, customCss: p.customCss, publicPage: p.publicPage, webhooks: p.webhooks.join("\n"),
+    language: p.language, languages: p.languages.join(", "), labelTranslations: p.labelTranslations,
   });
   /** Where this tenant's public changelog pages live: <base>/<project slug>. */
   const publicBase = (res: Response) => `${d.publicUrl}${d.prefix(R(res).tenant)}/changelog`;
@@ -786,6 +827,16 @@ export function adminRoutes(d: Deps): Router {
     if (!theme.success) for (const i of theme.error.issues) errors.push(`Theme ${i.path.join(".")}: ${i.message}`);
     const labels = LabelsSchema.safeParse(group(req.body, "labels"));
     if (!labels.success) for (const i of labels.error.issues) errors.push(`Text ${i.path.join(".")}: ${i.message}`);
+    // A form without the fields (an older page) keeps the project's languages.
+    const langs = parseLanguages(req.body.language === undefined ? p.language : str(req.body.language),
+      req.body.languages === undefined ? p.languages : str(req.body.languages).split(/[\s,;]+/));
+    errors.push(...langs.errors);
+    if (langs.languages.some((l) => !p.languages.includes(l))) {
+      const refused = R(res).limits.refuse("languages");
+      if (refused) errors.push(`Languages: ${refused}`);
+    }
+    const labelTranslations = labelOverrides(group(req.body, "labelsFor"), langs.languages, p.labelTranslations);
+    if (!labelTranslations.ok) errors.push(...labelTranslations.errors);
     const css = validateCustomCss(str(req.body.customCss));
     if (!css.ok) errors.push(...css.errors.map((e) => `Custom CSS: ${e}`));
     else if (css.css !== p.customCss && css.css.trim()) {
@@ -799,14 +850,21 @@ export function adminRoutes(d: Deps): Router {
       allowedOrigins: str(req.body.allowedOrigins),
       theme: theme.success ? theme.data : p.theme, labels: labels.success ? labels.data : p.labels,
       customCss: str(req.body.customCss), publicPage: req.body.publicPage === "1", webhooks: str(req.body.webhooks),
+      language: req.body.language === undefined ? p.language : str(req.body.language),
+      languages: req.body.languages === undefined ? p.languages.join(", ") : str(req.body.languages),
+      labelTranslations: labelTranslations.ok ? labelTranslations.value : p.labelTranslations,
     };
     if (errors.length || !name.success || !slug.success || !theme.success || !labels.success || !css.ok) {
       return render(req, res, `${p.name} settings`, pages.settingsPage({ project: p, values, errors, csrf: auth.csrfToken(req, res), publicBase: publicBase(res) }), { status: 400, scripts: [assetUrl("/widget.js")] });
     }
     R(res).projects.update(p.id, {
       name: name.data, slug: slug.data, requireIdentity: values.requireIdentity, allowedOrigins: origins,
-      theme: theme.data, labels: labels.data, customCss: css.css, publicPage: values.publicPage, webhooks,
+      theme: theme.data, labels: relabel(labels.data, p.language, langs.language), customCss: css.css, publicPage: values.publicPage, webhooks,
+      language: langs.language, languages: langs.languages, labelTranslations: labelTranslations.ok ? labelTranslations.value : p.labelTranslations,
     });
+    if (langs.language !== p.language || langs.languages.join() !== p.languages.join()) {
+      audit(req, res, "project.languages_changed", { project: p.id, language: langs.language, languages: langs.languages });
+    }
     if (values.publicPage !== p.publicPage) audit(req, res, values.publicPage ? "project.public_page_on" : "project.public_page_off", { project: p.id, slug: slug.data });
     if (webhooks.join("\n") !== p.webhooks.join("\n")) audit(req, res, "project.webhooks_changed", { project: p.id, count: webhooks.length });
     res.redirect(303, tp(`/projects/${p.id}/settings?ok=saved`));
@@ -982,7 +1040,9 @@ export function adminRoutes(d: Deps): Router {
     const id = intParam(req, "id");
     const p = id === null ? undefined : R(res).projects.byId(id);
     if (!p) return void res.status(404).json({ error: "unknown_project" });
-    res.json(feedPayload(p, d.feed.feed(p.id, null, 20, "all"), d.widgetPlan(p.tenantId)));
+    // ?locale=es previews one of the project's languages.
+    const { locale, requested } = feedLocales(p, { locale: str(req.query.locale) || undefined }, {});
+    res.json(feedPayload(p, d.feed.translate(d.feed.feed(p.id, null, 20, "all"), requested, withButton), d.widgetPlan(p.tenantId), locale));
   });
 
   /* --------------------------------------------------------- admins -- */

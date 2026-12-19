@@ -10,6 +10,7 @@ import { verifyAttributesHash, verifyUserHash } from "../security/identity.js";
 import { RateLimiter, rateLimit } from "../security/rateLimit.js";
 import { apiHeaders } from "../security/headers.js";
 import { clientIp } from "../security/clientIp.js";
+import { chooseLocale, labelsFor, type Localization } from "../content/i18n.js";
 
 const FEED_LIMIT_MAX = 50;
 
@@ -25,8 +26,13 @@ const IdentitySchema = z.object({
   /** HMAC-SHA256(identity secret, user id + "\n" + attributes text); see security/identity.ts. */
   attributesHash: z.string().max(128).optional(),
 });
+const LocaleTag = z.string().max(35);
 const FeedSchema = IdentitySchema.extend({
   limit: z.number().int().min(1).max(FEED_LIMIT_MAX).optional(),
+  /** The language the host app asked for (the widget's locale option). */
+  locale: LocaleTag.optional(),
+  /** The page's and browser's languages, in order of preference, after the user's own "locale" attribute. */
+  locales: z.array(LocaleTag).max(10).optional(),
 });
 const ViewsSchema = IdentitySchema.extend({
   ids: z.union([z.array(z.number().int().positive()).max(100), z.literal("all")]),
@@ -45,18 +51,24 @@ export interface FeedSource extends CollectionStyle {
   identitySecret: string; requireIdentity: boolean; allowedOrigins: string[];
 }
 
+const localization = (l: Localization): Localization => ({
+  language: l.language, languages: l.languages, labels: l.labels, labelTranslations: l.labelTranslations,
+});
+
 export const projectSource = (p: Project): FeedSource => ({
   name: p.name, tenantId: p.tenantId, projectIds: p.id, identitySecret: p.identitySecret, requireIdentity: p.requireIdentity,
-  allowedOrigins: p.allowedOrigins, theme: p.theme, labels: p.labels, customCss: p.customCss,
+  allowedOrigins: p.allowedOrigins, theme: p.theme, customCss: p.customCss, ...localization(p),
 });
 
 export const collectionSource = (c: Collection & CollectionStyle): FeedSource => ({
   name: c.name, tenantId: c.tenantId, projectIds: c.projectIds, identitySecret: c.identitySecret, requireIdentity: c.requireIdentity,
-  allowedOrigins: c.allowedOrigins, theme: c.theme, labels: c.labels, customCss: c.customCss,
+  allowedOrigins: c.allowedOrigins, theme: c.theme, customCss: c.customCss, ...localization(c),
 });
 
 export interface FeedPayload {
   project: { name: string };
+  /** The language of the labels, and of the updates that have a translation in it. */
+  locale: string;
   theme: Project["theme"];
   labels: Project["labels"];
   customCss: string;
@@ -76,11 +88,13 @@ export interface WidgetPlan {
 export type WidgetPlanFor = (tenantId: number) => WidgetPlan;
 export const FULL_WIDGET: WidgetPlanFor = () => ({ customCss: true });
 
-export function feedPayload(source: Pick<FeedSource, "name" | "theme" | "labels" | "customCss">, entries: FeedEntry[], plan: WidgetPlan = { customCss: true }): FeedPayload {
+export function feedPayload(source: Pick<FeedSource, "name" | "theme" | "customCss"> & Localization, entries: FeedEntry[],
+  plan: WidgetPlan = { customCss: true }, locale = source.language): FeedPayload {
   return {
     project: { name: source.name },
+    locale,
     theme: source.theme,
-    labels: source.labels,
+    labels: labelsFor(source, locale),
     customCss: plan.customCss ? source.customCss : "",
     entries,
     unreadCount: entries.filter((e) => !e.seen).length,
@@ -91,6 +105,21 @@ export function feedPayload(source: Pick<FeedSource, "name" | "theme" | "labels"
 type Who = { userKey: string | null; attributes: Attributes };
 type Resolved = ({ ok: true } & Who) | { ok: false; status: number; error: string };
 type IdentityRules = Pick<FeedSource, "identitySecret" | "requireIdentity">;
+
+/** A feed entry with a translation's button text: empty, the language's default. */
+export const withButton = (e: FeedEntry, label: string | null): FeedEntry => (e.cta ? { ...e, cta: { ...e.cta, label: label ?? "" } } : e);
+
+/**
+ * Languages to try, best first: the host app's locale option, the user's
+ * "locale" attribute, then the page's and browser's. The first is the one
+ * the source has that best matches them.
+ */
+export function feedLocales(source: Localization, asked: { locale?: string; locales?: string[] }, attributes: Attributes): { locale: string; requested: string[] } {
+  const attr = typeof attributes.locale === "string" ? attributes.locale : undefined;
+  const requested = [asked.locale, attr, ...(asked.locales ?? [])].filter((l): l is string => !!l);
+  const locale = chooseLocale(source, requested);
+  return { locale, requested: [locale, ...requested] };
+}
 
 /** Works out whose read state a request refers to. See security/identity.ts. */
 export function resolveUserKey(source: IdentityRules, body: z.infer<typeof IdentitySchema>): Resolved {
@@ -181,11 +210,12 @@ export function widgetApi({ projects, collections, entries, selfOrigin, plan = F
     if (!body.success) return void res.status(400).json({ error: "invalid_request" });
     const who = resolveUserKey(source, body.data);
     if (!who.ok) return void res.status(who.status).json({ error: who.error });
-    const list = entries.feed(source.projectIds, who.userKey, body.data.limit ?? 20, { attributes: who.attributes });
+    const { locale, requested } = feedLocales(source, body.data, who.attributes);
+    const list = entries.translate(entries.feed(source.projectIds, who.userKey, body.data.limit ?? 20, { attributes: who.attributes }), requested, withButton);
     if (onFeed) {
       try { onFeed(source.tenantId, who.userKey); } catch (err) { console.error("[extensions] onWidgetFeed failed:", err); }
     }
-    res.json(feedPayload(source, list, plan(source.tenantId)));
+    res.json(feedPayload(source, list, plan(source.tenantId), locale));
   });
 
   router.post("/:key/views", withProject, json, (req, res) => {

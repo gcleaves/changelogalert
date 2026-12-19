@@ -75,28 +75,130 @@ function localDatetime() {
   });
 }
 
+/** Write/Preview tabs on each Markdown field (an update's, and one per translation). */
 function markdownEditor() {
-  const src = document.querySelector<HTMLTextAreaElement>("[data-md-source]");
-  const preview = document.querySelector<HTMLElement>("[data-md-preview]");
-  if (!src || !preview) return;
-  document.querySelectorAll<HTMLButtonElement>("[data-md-tab]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const showPreview = btn.dataset.mdTab === "preview";
-      document.querySelectorAll<HTMLButtonElement>("[data-md-tab]").forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
-      src.hidden = showPreview;
-      preview.hidden = !showPreview;
-      if (showPreview) {
-        preview.textContent = "Rendering…";
-        try {
-          const { html } = await postJson<{ html: string }>(`${base}/api/markdown-preview`, { source: src.value });
-          if (html.trim()) setSanitizedHtml(preview, html);
-          else preview.textContent = "Nothing to preview.";
-        } catch {
-          preview.textContent = "Preview failed.";
+  document.querySelectorAll<HTMLElement>(".md-editor").forEach((editor) => {
+    const src = editor.querySelector<HTMLTextAreaElement>("[data-md-source]");
+    const preview = editor.querySelector<HTMLElement>("[data-md-preview]");
+    if (!src || !preview) return;
+    const tabs = editor.querySelectorAll<HTMLButtonElement>("[data-md-tab]");
+    tabs.forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const showPreview = btn.dataset.mdTab === "preview";
+        tabs.forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+        src.hidden = showPreview;
+        preview.hidden = !showPreview;
+        if (showPreview) {
+          preview.textContent = "Rendering…";
+          try {
+            const { html } = await postJson<{ html: string }>(`${base}/api/markdown-preview`, { source: src.value });
+            if (html.trim()) setSanitizedHtml(preview, html);
+            else preview.textContent = "Nothing to preview.";
+          } catch {
+            preview.textContent = "Preview failed.";
+          }
         }
-      }
+      });
     });
   });
+}
+
+/**
+ * Settings → Languages: the "Other languages" field becomes chips with the
+ * languages' names, and a field to add one (from the list, or a tag typed and
+ * Enter or comma). The original field stays in the form, hidden, holding the
+ * tags separated by commas: the server reads that either way.
+ */
+function languagePicker() {
+  const wrap = document.querySelector<HTMLElement>("[data-lang-picker]");
+  const field = wrap?.querySelector<HTMLInputElement>('input[name="languages"]');
+  if (!wrap || !field) return;
+  const own = () => document.querySelector<HTMLInputElement>('input[name="language"]')?.value.trim() ?? "";
+  const canonical = (s: string): string | null => {
+    const t = s.trim().replace(/_/g, "-");
+    if (!/^[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|\d{3}))?$/.test(t)) return null;
+    try { return Intl.getCanonicalLocales(t)[0] ?? null; } catch { return null; }
+  };
+  let names: Intl.DisplayNames | null = null;
+  try { names = new Intl.DisplayNames(["en"], { type: "language" }); } catch { /* old browser: tags only */ }
+  const nameOf = (tag: string) => { try { return names?.of(tag) ?? tag; } catch { return tag; } };
+  const tags = field.value.split(/[\s,;]+/).map(canonical).filter((t): t is string => !!t);
+
+  const box = document.createElement("div");
+  box.className = "lang-chips";
+  const list = document.createElement("ul");
+  const add = document.createElement("input");
+  add.id = field.id;
+  field.removeAttribute("id");
+  add.setAttribute("list", field.getAttribute("list") ?? "");
+  add.autocomplete = "off";
+  add.placeholder = "Add a language…";
+  add.setAttribute("aria-describedby", "cla-lang-error");
+  const error = document.createElement("div");
+  error.id = "cla-lang-error";
+  error.className = "lang-error";
+  error.setAttribute("aria-live", "polite");
+  box.append(list, add);
+  field.hidden = true;
+  field.after(box, error);
+  box.addEventListener("click", (e) => { if (e.target === box) add.focus(); });
+
+  const render = () => {
+    field.value = tags.join(", ");
+    list.replaceChildren(...tags.map((tag, i) => {
+      const li = document.createElement("li");
+      li.className = "lang-chip";
+      li.lang = tag;
+      const label = document.createElement("span");
+      label.textContent = nameOf(tag);
+      const code = document.createElement("code");
+      code.textContent = tag;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Remove ${nameOf(tag)}`);
+      remove.addEventListener("click", () => { tags.splice(i, 1); render(); add.focus(); });
+      li.append(label, code, remove);
+      return li;
+    }));
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  /** A tag, or a language's name as the list shows it ("Spanish", "Spanish (es)"). */
+  const resolve = (typed: string): string | null => {
+    const fromList = [...document.querySelectorAll<HTMLOptionElement>(`#${add.getAttribute("list")} option`)]
+      .find((o) => o.textContent?.toLowerCase() === typed.toLowerCase() || nameOf(o.value).toLowerCase() === typed.toLowerCase());
+    return canonical(fromList?.value ?? typed);
+  };
+
+  /** Adds what's typed, split at commas (typed or pasted); what can't be added stays, with a message. */
+  const commit = (): boolean => {
+    const parts = add.value.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
+    if (!parts.length) { add.value = ""; return false; }
+    const left: string[] = [];
+    const problems: string[] = [];
+    for (const typed of parts) {
+      const tag = resolve(typed);
+      if (!tag) { left.push(typed); problems.push(`"${typed}" isn't a language tag, such as es, fr or pt-BR.`); continue; }
+      if (tag === canonical(own())) { left.push(typed); problems.push(`${nameOf(tag)} is the language updates are written in.`); continue; }
+      if (!tags.includes(tag)) tags.push(tag);
+    }
+    add.value = left.join(", ");
+    error.textContent = problems.join(" ");
+    render();
+    return true;
+  };
+
+  add.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    else if (e.key === "Backspace" && !add.value && tags.length) { tags.pop(); render(); }
+  });
+  // Picking from the list fills the field in one go: add it straight away.
+  add.addEventListener("input", (e) => {
+    if ((e as InputEvent).inputType === "insertReplacementText" || /[,;]/.test(add.value)) commit();
+  });
+  add.addEventListener("blur", () => { commit(); });
+  render();
 }
 
 function confirmForms() {
@@ -138,7 +240,7 @@ function bulkActions() {
       const n = items.filter((i) => i.checked).length;
       if (ask && !confirm(ask.replace("{n}", plural(n)))) e.preventDefault();
     });
-    // One "ids" field: the server's form parser takes at most 200 fields.
+    // One "ids" field: the server's form parser takes at most 1,000 fields.
     form.addEventListener("formdata", (e) => {
       const ids = e.formData.getAll("ids");
       e.formData.delete("ids");
@@ -284,6 +386,7 @@ function settingsPreview() {
   const target = stage?.querySelector<HTMLElement>("[data-preview-target]");
   const trigger = document.querySelector<HTMLButtonElement>("#cla-preview-trigger");
   const select = document.querySelector<HTMLSelectElement>("[data-preview-variant]");
+  const localeSelect = document.querySelector<HTMLSelectElement>("[data-preview-locale]");
   const cssEditor = document.querySelector<HTMLTextAreaElement>("[data-css-editor]");
   const cssErrors = document.querySelector<HTMLElement>("[data-css-errors]");
   if (!form || !stage || !target || !select) return;
@@ -312,6 +415,7 @@ function settingsPreview() {
       variant,
       target: variant === "inline" ? target : variant === "badge" ? "#cla-preview-trigger" : undefined,
       preview: { feedUrl: `${base}/api/preview/${stage.dataset.projectId}/feed` },
+      locale: localeSelect?.value,
       onReady: (w: PublicWidget) => apply(w),
     });
   };
@@ -321,7 +425,17 @@ function settingsPreview() {
     const theme = readGroup("theme");
     for (const box of form.querySelectorAll<HTMLInputElement>("[data-follow-box]")) if (box.checked) theme[box.value] = "";
     w.setTheme(theme as never);
-    w.setLabels(readGroup("labels") as never);
+    // The texts of the language previewed: the project's own, or another's (an empty field shows its grey default).
+    const other = localeSelect && localeSelect.selectedIndex > 0 ? localeSelect.value : null;
+    if (other) {
+      const texts: Record<string, string> = {};
+      form.querySelectorAll<HTMLInputElement>(`[name^="labelsFor.${CSS.escape(other)}."]`).forEach((el) => {
+        texts[el.name.slice(`labelsFor.${other}.`.length)] = el.value || el.placeholder;
+      });
+      w.setLabels(texts as never);
+    } else {
+      w.setLabels(readGroup("labels") as never);
+    }
     if (cssOk && cssEditor) w.setCustomCss(cssEditor.value);
   };
 
@@ -346,6 +460,7 @@ function settingsPreview() {
     if (t instanceof HTMLSelectElement && t.name === "theme.position") mount(); else apply();
   });
   select.addEventListener("change", mount);
+  localeSelect?.addEventListener("change", mount);
   if (window.ChangelogAlert) mount(); else window.addEventListener("load", mount, { once: true });
 }
 
@@ -355,6 +470,7 @@ function init() {
   slugFromName();
   localDatetime();
   markdownEditor();
+  languagePicker();
   confirmForms();
   bulkActions();
   importForm();

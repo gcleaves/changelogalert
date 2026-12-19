@@ -9,6 +9,7 @@ Open source under the AGPL (the widget is MIT). Don't want to run a server? The 
 - **Seen and opened tracking per user.** The widget knows which updates each user has seen, shows unread counts, and records when someone expands an update. The dashboard shows seen and opened counts per update.
 - **Summary first, then details.** Each update has a short summary for the alert and a full Markdown description the user can expand.
 - **Drafts and scheduling.** Save drafts, publish now, or pick a future date to schedule.
+- **Languages.** Translate each update and the widget's texts (built in for 15 languages); each user sees the language their app, page or browser asks for. See [Languages](#languages).
 - **Tenants.** One server hosts several organizations, each at its own path (`/<tenant>/`) with its own projects, admins, audit log and sign-in. An operator console at `/platform` creates and manages them. See [docs/tenant-admins.md](docs/tenant-admins.md).
 - **Sign-in your way.** Each tenant signs in with email and password, or its own Google, Microsoft Entra, Keycloak or other OpenID Connect provider, with rules for who may join. The server's own Keycloak (a client role) signs in the default tenant and the operators.
 - **Built with security in mind.** Layered XSS defences, CSRF protection, a strict CSP, per-project CORS, HMAC identity verification and rate limiting. See [Security model](#security-model).
@@ -102,7 +103,8 @@ The seed's sign-in details are at the top of `src/cli/seed.ts` (set `SEED_ADMIN_
    - *Allowed origins:* the sites that may load the widget, e.g. `https://app.example.com`, `http://localhost:3000` or `https://*.example.com`. The default is empty, so browsers are refused until you add one.
    - *Require identity verification:* see below.
    - *Theme:* colours (light and dark), font, radius, position, colour scheme, z-index, unread indicator (the launcher and badge show the number of unread updates or a plain dot, in your colour and size; on the badge, with or without a ring, in any corner of your element and nudged by a few pixels), and category pills (colours, style, shape, text case).
-   - *Custom CSS* and *Text:* every label is configurable, so you can translate them.
+   - *Languages:* the language updates are written in, and other languages to translate them into (see [Languages](#languages)).
+   - *Custom CSS* and *Text:* every label is configurable, per language.
    - *Public page:* a public changelog at `/<tenant>/changelog/<project>` (20 updates a page), a page per update to share (with Open Graph tags), and an RSS feed at `…/rss.xml`. It lists live updates only: no drafts, scheduled or ended ones. Off by default.
    - *Notifications:* up to 5 webhook URLs that get a message when an update goes live, published now or at its scheduled time. Slack, Microsoft Teams (Workflows webhooks) and Discord URLs get a message in their own format, linking to the public page when it's on; any other https URL gets JSON (`event: "update.published"`) signed with the project's signing secret in `X-Changelog-Signature: t=<unix time>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. Each update is sent once, and not retried; the settings page shows the last delivery and has a **Send a test message** button. Updates marked **Don't show as new**, imported ones and ones that were live before the webhook existed aren't sent.
    - The **live preview** applies edits as you type, before you save, and never records views.
@@ -132,7 +134,7 @@ The seed's sign-in details are at the top of `src/cli/seed.ts` (set `SEED_ADMIN_
 | `banner` | Thin top bar with the newest unseen update and a "+N" count of the others. **View** opens a modal that pages through the unseen updates (previous/next or the arrow keys); **All updates** in the modal opens the full list | optional: an element that opens the full list, e.g. `#whats-new` |
 | `inline` | Full feed rendered into a container (e.g. a `/changelog` page) | yes, e.g. `#changelog` |
 
-Other attributes: `data-position` (`bottom-right`, `bottom-left`, `top-right`, `top-left`), `data-unread-style` (`count` or `dot`, overriding the project's setting; `unreadStyle` in JavaScript), `data-user-id` and `data-user-hash` (for server-rendered pages), `data-user-attributes` and `data-user-attributes-hash` (the user's attributes, as JSON text, and its signature; `data-attributes` for visitors you haven't identified), and `data-api` (server URL, if it differs from where `widget.js` is served).
+Other attributes: `data-locale` (the language to show, such as `es`; see [Languages](#languages)), `data-position` (`bottom-right`, `bottom-left`, `top-right`, `top-left`), `data-unread-style` (`count` or `dot`, overriding the project's setting; `unreadStyle` in JavaScript), `data-user-id` and `data-user-hash` (for server-rendered pages), `data-user-attributes` and `data-user-attributes-hash` (the user's attributes, as JSON text, and its signature; `data-attributes` for visitors you haven't identified), and `data-api` (server URL, if it differs from where `widget.js` is served).
 
 ### JavaScript API
 
@@ -161,6 +163,7 @@ w.unreadCount;              // number
 w.markAllRead();
 await w.refresh();          // re-fetch (also happens every 5 min and when the tab regains focus)
 await w.identify({ id, hash }); // switch user after login; identify(null) to go anonymous
+await w.setLocale("fr");    // show another of the project's languages; setLocale(null) to pick from the page again
 const off = w.on("unread", (n) => {}); // events: ready, unread, open, close, entry:open, entry:click, error
 w.destroy();
 ```
@@ -243,6 +246,22 @@ const attributesHash = createHmac("sha256", process.env.CHANGELOG_IDENTITY_SECRE
 The Embed tab has the same in Python, PHP, Ruby and Go. Attributes are checked on each request and never stored.
 
 ---
+
+## Languages
+
+A project's updates are written in its language (**Settings & style → Languages**; English by default). Add other languages, such as `es, fr, pt-BR`, and each update gets a translation block per language under **Translations**: a title, and optionally a summary, a description and button text. An empty summary or description shows the original's; empty button text shows the language's default.
+
+The widget's texts come built in for English, Spanish, Catalan, French, German, Italian, Portuguese, Dutch, Polish, Swedish, Danish, Norwegian Bokmål, Finnish, Czech and Japanese. Under **Text**, each language lists them in grey: type over one to change it. For a language with no built-in texts, fill them in.
+
+Which language each user sees, best first:
+
+1. The `locale` option (`data-locale` on the script tag), if your app knows the user's language: `ChangelogAlert.init({ project: "pk_…", locale: "es" })`. Call `w.setLocale("fr")` when it changes.
+2. The user's `locale` attribute, if your app sends [attributes](#showing-updates-to-some-users).
+3. The page's `<html lang>`, then the browser's languages.
+
+The first of these the project has wins (`es-MX` matches `es`; `pt` matches `pt-BR`); none: the project's own language. An update with no translation in that language shows as written. The widget shows dates in that language too.
+
+The public page is in the project's language, with a link to each other language (`?lang=es`, also for RSS) and `hreflang` alternates for search engines. Webhook notifications are sent in the project's language. Exports include translations, and imports keep them. Taking a language off a project hides its translations without deleting them.
 
 ## Styling
 

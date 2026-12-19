@@ -1,6 +1,7 @@
 import { transaction, type DB } from "../db.js";
 import { parseLabels, parseTheme, type Labels, type Theme } from "../content/style.js";
 import { randomToken } from "../security/tokens.js";
+import type { Localization } from "../content/i18n.js";
 import { newIdentitySecret, ProjectRepo, type Project } from "./projects.js";
 
 interface CollectionRow {
@@ -23,8 +24,8 @@ export interface Collection {
   projectIds: number[];
 }
 
-/** What a collection's widget and public page look like. */
-export interface CollectionStyle { theme: Theme; labels: Labels; customCss: string }
+/** What a collection's widget and public page look like, and their languages. */
+export interface CollectionStyle extends Localization { theme: Theme; labels: Labels; customCss: string }
 
 export interface CollectionSettings {
   name: string; slug: string; requireIdentity: boolean; allowedOrigins: string[];
@@ -54,7 +55,9 @@ function hydrate(db: DB, r: CollectionRow): Collection {
 /** A collection's look: its style project's, if that's still one of the tenant's projects. */
 export function collectionStyle(db: DB, c: Collection): CollectionStyle {
   const p: Project | undefined = c.styleProjectId === null ? undefined : new ProjectRepo(db, c.tenantId).byId(c.styleProjectId);
-  return p ? { theme: p.theme, labels: p.labels, customCss: p.customCss } : { theme: parseTheme({}), labels: parseLabels({}), customCss: "" };
+  return p
+    ? { theme: p.theme, labels: p.labels, customCss: p.customCss, language: p.language, languages: p.languages, labelTranslations: p.labelTranslations }
+    : { theme: parseTheme({}), labels: parseLabels({}), customCss: "", language: "en", languages: [], labelTranslations: {} };
 }
 
 /** One tenant's collections. Every query is limited to that tenant. */

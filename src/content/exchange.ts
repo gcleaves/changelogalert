@@ -2,7 +2,9 @@ import { z } from "zod";
 import { CATEGORIES, type Category } from "./style.js";
 import { plainText } from "./markdown.js";
 import { entryProblems, extraProblems } from "./validate.js";
-import type { Entry } from "../repo/entries.js";
+import type { Entry, Translation, TranslationInput } from "../repo/entries.js";
+import { normalizeLocale } from "./i18n.js";
+import { cleanTranslation, translationInput, translationProblems } from "./translations.js";
 import { audienceForApi, parseAudience, readAudience, type Audience } from "./audience.js";
 
 /**
@@ -33,7 +35,11 @@ export interface ExportedUpdate {
   cta?: { label: string; url: string };
   /** Who it's for: rules on the host app's user attributes. Absent: everyone. */
   audience?: ReturnType<typeof audienceForApi>;
+  /** By language tag. Empty summary or description: the original's. */
+  translations?: Record<string, ExportedTranslation>;
 }
+
+export interface ExportedTranslation { title: string; summary: string; body_markdown: string; button_text?: string }
 
 export interface ExportFile {
   format: typeof EXPORT_FORMAT;
@@ -43,7 +49,8 @@ export interface ExportFile {
   updates: ExportedUpdate[];
 }
 
-export function exportFile(project: { name: string; slug: string }, entries: Entry[], now = Date.now()): ExportFile {
+export function exportFile(project: { name: string; slug: string }, entries: Entry[], now = Date.now(),
+  translations: (entryId: number) => Record<string, Translation> = () => ({})): ExportFile {
   return {
     format: EXPORT_FORMAT,
     version: EXPORT_VERSION,
@@ -61,8 +68,17 @@ export function exportFile(project: { name: string; slug: string }, entries: Ent
       ...(e.expires_at ? { ends_at: new Date(e.expires_at).toISOString() } : {}),
       ...(e.cta_url ? { cta: { label: e.cta_label ?? "", url: e.cta_url } } : {}),
       ...audienceField(e.audience),
+      ...translationsField(translations(e.id)),
     })),
   };
+}
+
+function translationsField(ts: Record<string, Translation>): { translations?: Record<string, ExportedTranslation> } {
+  const entries = Object.entries(ts);
+  if (!entries.length) return {};
+  return { translations: Object.fromEntries(entries.map(([l, t]) => [l, {
+    title: t.title, summary: t.summary, body_markdown: t.body_md, ...(t.cta_label ? { button_text: t.cta_label } : {}),
+  }])) };
 }
 
 /** Unreadable rules are exported as matching no one, never as everyone. */
@@ -89,6 +105,12 @@ const UpdateSchema = z.object({
   ends_at: z.iso.datetime({ offset: true }).nullable().default(null),
   cta: z.object({ label: z.string().max(1000).default(""), url: z.string().max(10_000) }).nullable().default(null),
   audience: z.unknown().optional(),
+  translations: z.record(z.string().max(35), z.object({
+    title: z.string().max(10_000).default(""),
+    summary: z.string().max(10_000).default(""),
+    body_markdown: z.string().max(100_000).default(""),
+    button_text: z.string().max(1000).default(""),
+  })).optional(),
 });
 
 const FileSchema = z.object({
@@ -118,6 +140,8 @@ export interface ImportedUpdate {
   status: "draft" | "published"; published_at: number | null; quiet: boolean;
   pinned: boolean; expires_at: number | null; cta_label: string | null; cta_url: string | null;
   audience: Audience | null;
+  /** By language tag; kept even for languages the project doesn't have (yet). */
+  translations: Record<string, TranslationInput>;
 }
 
 /**
@@ -148,10 +172,20 @@ export function parseImport(raw: unknown): { updates: ImportedUpdate[]; errors: 
     for (const p of extraProblems({ ctaLabel: cta_label, ctaUrl: cta_url, publishedAt: published_at, expiresAt: expires_at })) errors.push(`${name}: ${p}`);
     const audience = parseAudience(u.data.audience);
     for (const p of audience.errors) errors.push(`${name}: ${p}`);
+    const translations: Record<string, TranslationInput> = {};
+    for (const [tag, raw] of Object.entries(u.data.translations ?? {})) {
+      const l = normalizeLocale(tag);
+      if (!l) { errors.push(`${name}: "${tag.slice(0, 35)}" isn't a language tag.`); continue; }
+      const t = cleanTranslation({ title: raw.title, summary: raw.summary, body_md: raw.body_markdown, cta_label: raw.button_text });
+      if (!t) continue;
+      const problems = translationProblems(l, t);
+      for (const p of problems) errors.push(`${name}: ${p}`);
+      if (!problems.length) translations[l] = translationInput(t);
+    }
     updates.push({
       title, summary, body_md, category: u.data.category, status: u.data.status, quiet: u.data.quiet,
       pinned: u.data.pinned, expires_at, cta_label: cta_url ? cta_label || null : null, cta_url: cta_url || null,
-      published_at, audience: audience.audience,
+      published_at, audience: audience.audience, translations,
     });
   });
   return errors.length ? { updates: [], errors } : { updates, errors };

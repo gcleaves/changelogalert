@@ -3,6 +3,7 @@ import { escapeHtml, html, trustedHtml, type SafeHtml } from "./html.js";
 import type { Project } from "../repo/projects.js";
 import type { PublicEntry } from "../repo/entries.js";
 import type { Labels } from "../content/style.js";
+import { nativeLanguageName } from "../content/i18n.js";
 
 /**
  * The public changelog page and RSS feed: a project's live updates, for anyone.
@@ -11,8 +12,21 @@ import type { Labels } from "../content/style.js";
  * when it was saved.
  */
 
-/** What a page shows and looks like: a project's, or a collection's (whose updates name their project). */
-export interface PageSource extends Pick<Project, "name" | "theme" | "labels"> { showProject?: boolean }
+/**
+ * What a page shows and looks like: a project's, or a collection's (whose
+ * updates name their project), in one of its languages. `labels` are that
+ * language's.
+ */
+export interface PageSource extends Pick<Project, "name" | "theme" | "labels"> {
+  showProject?: boolean;
+  /** The language shown. */
+  locale: string;
+  /** All its languages, its own first: the page links to each. */
+  locales: string[];
+}
+
+/** "?lang=es" for a language other than the source's own, else "". */
+export const langQuery = (p: Pick<PageSource, "locale" | "locales">, locale = p.locale) => (locale === p.locales[0] ? "" : `?lang=${encodeURIComponent(locale)}`);
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const hex = (v: string, d: string) => (HEX.test(v) ? v : d);
@@ -51,23 +65,29 @@ h2 a:hover{text-decoration:underline}
 nav.pages{display:flex;justify-content:space-between;margin-top:32px;font-size:15px}
 .back{display:inline-block;margin-bottom:24px;font-size:14px}
 .empty{color:color-mix(in srgb,var(--text) 60%,transparent)}
+.head-links{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:14px}
+.langs{display:flex;gap:10px;flex-wrap:wrap}
+.langs [aria-current]{font-weight:600;color:var(--text);text-decoration:none}
 footer.site{margin-top:48px;padding-top:16px;border-top:1px solid color-mix(in srgb,var(--text) 12%,transparent);font-size:13px;display:flex;gap:16px}
 footer.site a{color:color-mix(in srgb,var(--text) 60%,transparent)}`;
 }
 
-const dateText = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+function dateText(ms: number, locale: string): string {
+  const opts = { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" } as const;
+  try { return new Date(ms).toLocaleDateString(locale === "en" ? "en-GB" : locale, opts); } catch { return new Date(ms).toLocaleDateString("en-GB", opts); }
+}
 /** Only links that work outside the host app: a path ("/settings") means a page of the app, not of this site. */
 const absolute = (url: string | null) => (url && /^https?:\/\//i.test(url) ? url : null);
 
 function articleEl(p: PageSource, base: string, e: PublicEntry, full: boolean): SafeHtml {
   const labels = p.labels;
   const cta = absolute(e.cta_url);
-  const link = `${base}/${e.id}`;
+  const link = `${base}/${e.id}${langQuery(p)}`;
   return html`<article id="update-${e.id}">
   <div class="meta">
     ${p.showProject ? html`<span class="project">${e.project_name}</span>` : ""}
     <span class="cat cat-${e.category}">${labels[`cat_${e.category}` as keyof Labels]}</span>
-    <time datetime="${new Date(e.published_at).toISOString()}">${dateText(e.published_at)}</time>
+    <time datetime="${new Date(e.published_at).toISOString()}">${dateText(e.published_at, p.locale)}</time>
     ${e.pinned ? html`<span class="pin">${labels.pinned}</span>` : ""}
   </div>
   ${full ? html`<h1>${e.title}</h1>` : html`<h2><a href="${link}">${e.title}</a></h2>`}
@@ -81,15 +101,26 @@ function footer(links: FooterLink[] | undefined): SafeHtml | string {
   return links?.length ? html`<footer class="site">${links.map((l) => html`<a href="${l.href}" rel="noopener nofollow">${l.label}</a>`)}</footer>` : "";
 }
 
-function shell(o: { p: PageSource; nonce: string; title: string; description: string; canonical: string; rss: string; body: SafeHtml; ogType: string; footer?: FooterLink[] }): string {
-  return `<!DOCTYPE html>${html`<html lang="en">
+/** Links to the page in each of its languages, if it has more than one. */
+function languageLinks(p: PageSource, urlFor: (locale: string) => string): SafeHtml | string {
+  if (p.locales.length < 2) return "";
+  return html`<nav class="langs" aria-label="Languages">${p.locales.map((l) => html`<a href="${urlFor(l)}" hreflang="${l}" lang="${l}" ${l === p.locale ? trustedHtml('aria-current="true"') : ""}>${nativeLanguageName(l)}</a>`)}</nav>`;
+}
+
+function shell(o: { p: PageSource; nonce: string; title: string; description: string; canonical: string; rss: string; body: SafeHtml; ogType: string; footer?: FooterLink[]; urlFor: (locale: string) => string }): string {
+  const alternates = o.p.locales.length > 1
+    ? html`${o.p.locales.map((l) => html`<link rel="alternate" hreflang="${l}" href="${o.urlFor(l)}">
+`)}<link rel="alternate" hreflang="x-default" href="${o.urlFor(o.p.locales[0]!)}">
+`
+    : "";
+  return `<!DOCTYPE html>${html`<html lang="${o.p.locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${o.title}</title>
 <meta name="description" content="${o.description}">
 <link rel="canonical" href="${o.canonical}">
-<link rel="alternate" type="application/rss+xml" title="${o.p.name}: ${o.p.labels.title}" href="${o.rss}">
+${alternates}<link rel="alternate" type="application/rss+xml" title="${o.p.name}: ${o.p.labels.title}" href="${o.rss}">
 <meta property="og:type" content="${o.ogType}">
 <meta property="og:title" content="${o.title}">
 <meta property="og:description" content="${o.description}">
@@ -103,22 +134,28 @@ function shell(o: { p: PageSource; nonce: string; title: string; description: st
 export function publicListPage(o: { project: PageSource; base: string; nonce: string; entries: PublicEntry[]; page: number; pages: number; footer?: FooterLink[] }): string {
   const p = o.project;
   const title = `${p.labels.title}: ${p.name}`;
-  const pageUrl = (n: number) => (n <= 1 ? o.base : `${o.base}?page=${n}`);
+  const pageUrl = (n: number, locale = p.locale) => {
+    const q = [n > 1 ? `page=${n}` : "", langQuery(p, locale).slice(1)].filter(Boolean).join("&");
+    return q ? `${o.base}?${q}` : o.base;
+  };
+  const rss = `${o.base}/rss.xml${langQuery(p)}`;
   const body = html`
-<header><h1>${title}</h1><a class="rss" href="${o.base}/rss.xml">RSS</a></header>
+<header><h1>${title}</h1><div class="head-links">${languageLinks(p, (l) => pageUrl(1, l))}<a class="rss" href="${rss}">RSS</a></div></header>
 ${o.entries.length ? o.entries.map((e) => articleEl(p, o.base, e, false)) : html`<p class="empty">${p.labels.empty}</p>`}
 ${o.pages > 1 ? html`<nav class="pages" aria-label="Pages">
-  <span>${o.page > 1 ? html`<a href="${pageUrl(o.page - 1)}" rel="prev">← Newer</a>` : ""}</span>
-  <span>${o.page < o.pages ? html`<a href="${pageUrl(o.page + 1)}" rel="next">Older →</a>` : ""}</span>
+  <span>${o.page > 1 ? html`<a href="${pageUrl(o.page - 1)}" rel="prev">← ${p.labels.previous}</a>` : ""}</span>
+  <span>${o.page < o.pages ? html`<a href="${pageUrl(o.page + 1)}" rel="next">${p.labels.next} →</a>` : ""}</span>
 </nav>` : ""}`;
-  return shell({ p, nonce: o.nonce, title, description: `${p.labels.title}: the latest updates to ${p.name}.`, canonical: pageUrl(o.page), rss: `${o.base}/rss.xml`, body, ogType: "website", footer: o.footer });
+  return shell({ p, nonce: o.nonce, title, description: title, canonical: pageUrl(o.page), rss, body, ogType: "website", footer: o.footer, urlFor: (l) => pageUrl(o.page, l) });
 }
 
 export function publicEntryPage(o: { project: PageSource; base: string; nonce: string; entry: PublicEntry; footer?: FooterLink[] }): string {
   const p = o.project;
   const e = o.entry;
-  const body = html`<a class="back" href="${o.base}">← ${p.labels.allUpdates}</a>${articleEl(p, o.base, e, true)}`;
-  return shell({ p, nonce: o.nonce, title: `${e.title} · ${p.name}`, description: e.summary || e.title, canonical: `${o.base}/${e.id}`, rss: `${o.base}/rss.xml`, body, ogType: "article", footer: o.footer });
+  const urlFor = (l: string) => `${o.base}/${e.id}${langQuery(p, l)}`;
+  const langs = languageLinks(p, urlFor);
+  const body = html`<header class="head-links"><a class="back" href="${o.base}${langQuery(p)}">← ${p.labels.allUpdates}</a>${langs}</header>${articleEl(p, o.base, e, true)}`;
+  return shell({ p, nonce: o.nonce, title: `${e.title} · ${p.name}`, description: e.summary || e.title, canonical: urlFor(p.locale), rss: `${o.base}/rss.xml${langQuery(p)}`, body, ogType: "article", footer: o.footer, urlFor });
 }
 
 /** XML text: escapeHtml covers &, <, >, quotes; RSS readers take the entity forms. Control characters are dropped. */
@@ -128,7 +165,7 @@ const x = (s: string) => escapeHtml(s.replace(/[\u0000-\u0008\u000B\u000C\u000E-
 export function rssFeed(o: { project: PageSource; base: string; entries: PublicEntry[] }): string {
   const p = o.project;
   const items = o.entries.map((e) => {
-    const link = `${o.base}/${e.id}`;
+    const link = `${o.base}/${e.id}${langQuery(p)}`;
     const cta = absolute(e.cta_url);
     const description = `${e.summary ? `<p>${escapeHtml(e.summary)}</p>` : ""}${e.body_html}${cta ? `<p><a href="${escapeHtml(cta)}">${escapeHtml(e.cta_label || p.labels.learnMore)}</a></p>` : ""}`;
     return `  <item>
@@ -144,9 +181,10 @@ export function rssFeed(o: { project: PageSource; base: string; entries: PublicE
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
 <channel>
   <title>${x(`${p.labels.title}: ${p.name}`)}</title>
-  <link>${x(o.base)}</link>
-  <description>${x(`The latest updates to ${p.name}.`)}</description>
-  <atom:link href="${x(`${o.base}/rss.xml`)}" rel="self" type="application/rss+xml"/>
+  <link>${x(`${o.base}${langQuery(p)}`)}</link>
+  <description>${x(`${p.labels.title}: ${p.name}`)}</description>
+  <language>${x(p.locale)}</language>
+  <atom:link href="${x(`${o.base}/rss.xml${langQuery(p)}`)}" rel="self" type="application/rss+xml"/>
 ${o.entries[0] ? `  <lastBuildDate>${new Date(o.entries[0].published_at).toUTCString()}</lastBuildDate>\n` : ""}${items}
 </channel>
 </rss>
