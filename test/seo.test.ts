@@ -48,8 +48,9 @@ test("seo: icons and share image are served; dashboards and sign-in pages say no
   }
   const landing = await request(t.app).get("/");
   assert.equal(landing.headers["x-robots-tag"], undefined);
-  assert.match(landing.text, /<link rel="icon" href="\/favicon.svg"/);
-  assert.match(landing.text, new RegExp(`<meta property="og:image" content="${ORIGIN}/og-image.png">`));
+  assert.match(landing.text, /<link rel="icon" href="\/favicon.svg\?v=[0-9a-f]{12}"/);
+  assert.match(landing.text, /url\("\/favicon.svg\?v=[0-9a-f]{12}"\)/);
+  assert.match(landing.text, new RegExp(`<meta property="og:image" content="${ORIGIN}/og-image.png\\?v=[0-9a-f]{12}">`));
   assert.match(String(landing.headers["content-security-policy"]), /img-src 'self'/);
 
   assert.equal((await request(t.app).get("/login")).headers["x-robots-tag"], "noindex");
@@ -57,7 +58,7 @@ test("seo: icons and share image are served; dashboards and sign-in pages say no
   const { agent } = await loggedIn(t);
   const dash = await agent.get("/org/projects");
   assert.equal(dash.headers["x-robots-tag"], "noindex");
-  assert.match(dash.text, /<link rel="icon" href="\/favicon.ico"/);
+  assert.match(dash.text, /<link rel="icon" href="\/favicon.ico\?v=[0-9a-f]{12}"/);
 
   const p = makeProject(t);
   t.repos.projects.update(p.id, { ...t.repos.projects.byId(p.id)!, publicPage: true });
