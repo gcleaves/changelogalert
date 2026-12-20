@@ -73,7 +73,7 @@ test("platform: without the server's Keycloak, or without an operator role of it
   const t = testApp();
   const res = await request(t.app).get("/platform");
   assert.equal(res.status, 404);
-  assert.match(res.text, /needs the server's Keycloak/);
+  assert.match(res.text, /needs the server's own sign-in/);
   assert.equal((await request(t.app).get("/platform/login")).status, 404);
 
   // Tenant admins (OIDC_ADMIN_ROLE) never become operators by default.
@@ -212,7 +212,7 @@ test("platform: the default tenant can go back to the server's Keycloak", async 
   assert.equal((await post(agent, `/platform/tenants/${org.id}/break-glass`, csrf, { admin: "new", email: "pw@org.test" })).status, 201);
   assert.equal(t.tenants.byId(org.id)!.auth_mode, "password");
   assert.equal(t.signIn.serverTenantId(), undefined);
-  assert.match((await agent.get(`/platform/tenants/${org.id}`)).text, /Use the server&#39;s Keycloak again|Use the server's Keycloak again/);
+  assert.match((await agent.get(`/platform/tenants/${org.id}`)).text, /Use the server&#39;s sign-in again|Use the server's sign-in again/);
   assert.equal((await post(agent, `/platform/tenants/${org.id}/server-sign-in`, csrf)).status, 303);
   assert.equal(t.tenants.byId(org.id)!.auth_mode, null);
   assert.equal(t.signIn.serverTenantId(), org.id);

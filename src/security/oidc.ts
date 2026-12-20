@@ -1,5 +1,6 @@
 import * as client from "openid-client";
 import type { OidcConfig } from "../config.js";
+import { claimValues } from "./tenantOidc.js";
 
 /** What a successful sign-in at an OpenID provider tells us about the person. */
 export interface OidcIdentity {
@@ -8,7 +9,7 @@ export interface OidcIdentity {
   email: string;
   emailVerified: boolean;
   name: string;
-  /** Client roles on the configured client (Keycloak's resource_access). */
+  /** Roles, from OIDC_ROLES_CLAIM or Keycloak's client roles (rolesFrom). */
   roles: string[];
   idToken: string | undefined;
   /** The verified ID token's claims. */
@@ -75,6 +76,16 @@ export function clientRoles(claims: Record<string, unknown> | undefined, clientI
   const access = claims?.resource_access as Record<string, { roles?: unknown }> | undefined;
   const roles = access?.[clientId]?.roles;
   return Array.isArray(roles) ? roles.filter((r): r is string => typeof r === "string") : [];
+}
+
+/**
+ * The roles in some claim sets: at OIDC_ROLES_CLAIM (a list of strings, or
+ * one string), else Keycloak's client roles on this client.
+ */
+export function rolesFrom(cfg: Pick<OidcConfig, "rolesClaim" | "clientId">, sources: Record<string, unknown>[]): string[] {
+  if (!cfg.rolesClaim) return [...new Set(sources.flatMap((s) => clientRoles(s, cfg.clientId)))];
+  const values = claimValues(sources, cfg.rolesClaim).flatMap((v) => (Array.isArray(v) ? v : [v]));
+  return [...new Set(values.filter((r): r is string => typeof r === "string"))];
 }
 
 /** Who a set of verified claims (ID token or access token) describes. */
@@ -205,12 +216,9 @@ export function createOidc(cfg: OidcConfig, opts: OidcOptions = {}) {
     const issuer = config.serverMetadata().issuer;
     const access = decodeJwtPayload(tokens.access_token);
     const accessIsOurs = access?.iss === issuer && access?.azp === cfg.clientId;
-    const roles = [...new Set([
-      ...clientRoles(claims as Record<string, unknown>, cfg.clientId),
-      ...(accessIsOurs ? clientRoles(access, cfg.clientId) : []),
-    ])];
-
     const idClaims = { ...claims } as Record<string, unknown>;
+    const roles = rolesFrom(cfg, accessIsOurs && access ? [idClaims, access] : [idClaims]);
+
     return {
       ...identityFromClaims(issuer, idClaims), roles, idToken: tokens.id_token,
       claims: idClaims, claimSources: accessIsOurs && access ? [idClaims, access] : [idClaims], accessToken: tokens.access_token,
@@ -232,7 +240,7 @@ export function createOidc(cfg: OidcConfig, opts: OidcOptions = {}) {
   /** Who may use the dashboard. Throws OidcLoginError with a message for the person. */
   function authorize(id: OidcIdentity): void {
     if (!/^[^\s@]+@[^\s@]+$/.test(id.email) || id.email.length > 254) {
-      throw new OidcLoginError("Your Keycloak account has no email address. Ask an administrator to add one.");
+      throw new OidcLoginError(`Your ${name} account has no email address. Ask an administrator to add one.`);
     }
     if (cfg.allowedEmailDomains.length) {
       const domain = id.email.split("@").pop()!;
@@ -242,7 +250,9 @@ export function createOidc(cfg: OidcConfig, opts: OidcOptions = {}) {
     }
     if (!id.roles.includes(cfg.adminRole)) {
       throw new OidcLoginError(
-        `Your account doesn't have access to Changelog Alert. Ask an administrator for the "${cfg.adminRole}" role on the "${cfg.clientId}" client in Keycloak.`,
+        cfg.rolesClaim
+          ? `Your account doesn't have access to Changelog Alert. Ask an administrator for the "${cfg.adminRole}" role.`
+          : `Your account doesn't have access to Changelog Alert. Ask an administrator for the "${cfg.adminRole}" role on the "${cfg.clientId}" client in Keycloak.`,
       );
     }
   }
@@ -269,7 +279,7 @@ export function createOidc(cfg: OidcConfig, opts: OidcOptions = {}) {
     return (await configuration()).serverMetadata();
   }
 
-  return { start, finish, authorize, logoutUrl, metadata, userinfo, issuerUrl: cfg.issuerUrl, displayName: cfg.displayName, adminRole: cfg.adminRole, clientId: cfg.clientId };
+  return { start, finish, authorize, logoutUrl, metadata, userinfo, issuerUrl: cfg.issuerUrl, displayName: cfg.displayName, adminRole: cfg.adminRole, clientId: cfg.clientId, rolesClaim: cfg.rolesClaim };
 }
 
 export type Oidc = ReturnType<typeof createOidc>;

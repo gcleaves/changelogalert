@@ -4,7 +4,7 @@ import type { Admin } from "../repo/admins.js";
 import type { TenantRepos } from "../repo/index.js";
 import { TOKEN_PREFIX, type ApiTokenRepo, type TokenScope } from "../repo/apiTokens.js";
 import type { Tenant } from "../repo/tenants.js";
-import { clientRoles, identityFromClaims, OidcLoginError, type Oidc, type OidcIdentity } from "./oidc.js";
+import { identityFromClaims, rolesFrom, OidcLoginError, type Oidc, type OidcIdentity } from "./oidc.js";
 import { provisionOidcAdmin } from "./provision.js";
 import { admitMember, claimMatches, emailVerified, type TenantOidcSettings } from "./tenantOidc.js";
 
@@ -112,7 +112,7 @@ export function createMcpAuth(d: Deps) {
     if (typeof claims.azp !== "string" || !kc.clients.includes(claims.azp)) {
       throw new McpAuthError("This Keycloak client may not use the MCP endpoint.", 401, "invalid_token");
     }
-    const identity = { ...identityFromClaims(issuer, claims), roles: clientRoles(claims, kc.oidc.clientId), idToken: undefined, claims, claimSources: [claims] };
+    const identity = { ...identityFromClaims(issuer, claims), roles: rolesFrom(kc.oidc, [claims]), idToken: undefined, claims, claimSources: [claims] };
     try {
       kc.oidc.authorize(identity);
     } catch (err) {

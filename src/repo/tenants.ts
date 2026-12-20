@@ -126,11 +126,12 @@ export class TenantRepo {
 
   /**
    * Deletes a tenant and everything in it (projects, changes, admins, tokens,
-   * its audit log), except what operators did there: those events stay, as
-   * platform events, so deleting a tenant can't hide them.
+   * its audit log), except what operators did there, in the console or on
+   * the command line: those events stay, as platform events, so deleting a
+   * tenant can't hide them.
    */
   delete(id: number): void {
-    this.db.prepare("UPDATE audit_log SET tenant_id = NULL WHERE tenant_id = ? AND actor LIKE 'operator:%'").run(id);
+    this.db.prepare("UPDATE audit_log SET tenant_id = NULL WHERE tenant_id = ? AND (actor LIKE 'operator:%' OR actor = 'cli')").run(id);
     this.db.prepare("DELETE FROM tenants WHERE id = ?").run(id);
   }
 

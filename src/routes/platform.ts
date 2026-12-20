@@ -25,7 +25,7 @@ import { linkEmail } from "../email/messages.js";
  * The operator console, /platform: create, rename, disable and delete tenants,
  * get a locked-out tenant back in, and read the audit log across tenants.
  *
- * Operators sign in with the server's Keycloak (OIDC_*) and its operator role.
+ * Operators sign in with the server's own provider (OIDC_*, Keycloak by default) and its operator role.
  * The console has its own session cookie, which tenant URLs never read, and
  * it never reads tenants' cookies.
  */
@@ -62,14 +62,16 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 const tenantName = (v: unknown) => str(v).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 const intParam = (v: unknown) => (typeof v === "string" && /^\d{1,12}$/.test(v) ? Number(v) : null);
 
-/** Why a Keycloak account may not operate the platform, or null if it may. */
+/** Why an account at the server's provider may not operate the platform, or null if it may. */
 export function operatorProblem(cfg: OidcConfig, id: OidcIdentity): string | null {
-  if (!/^[^\s@]+@[^\s@]+$/.test(id.email)) return "Your Keycloak account has no email address.";
+  if (!/^[^\s@]+@[^\s@]+$/.test(id.email)) return "Your account has no email address.";
   if (cfg.allowedEmailDomains.length && (!id.emailVerified || !cfg.allowedEmailDomains.includes(id.email.split("@").pop()!))) {
     return `Sign-in is limited to verified ${cfg.allowedEmailDomains.join(", ")} email addresses.`;
   }
   if (!cfg.operatorRole || !id.roles.includes(cfg.operatorRole)) {
-    return `Your account can't use the operator console. It needs the "${cfg.operatorRole}" role on the "${cfg.clientId}" client in Keycloak.`;
+    return cfg.rolesClaim
+      ? `Your account can't use the operator console. It needs the "${cfg.operatorRole}" role.`
+      : `Your account can't use the operator console. It needs the "${cfg.operatorRole}" role on the "${cfg.clientId}" client in Keycloak.`;
   }
   return null;
 }

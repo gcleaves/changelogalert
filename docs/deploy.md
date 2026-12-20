@@ -53,22 +53,27 @@ Fill in `.env`:
 | `COMPOSE_PROJECT_NAME`, `CONTAINER_NAME` | `changelog-alert`. NPM forwards to the container name. For a second instance on the same server, give both their own values: see [Several instances on one server](#several-instances-on-one-server). |
 | `PROXY_NETWORK` | the network from step 2 |
 | `PUBLIC_URL` | `https://changelog.example.com`, exactly as people type it. Dashboard forms are refused from any other address (for example `www.`). |
-| `DEFAULT_TENANT_SLUG` | your organization's tenant, e.g. `acme`: the dashboard lives at `https://changelog.example.com/acme/`. Its admins sign in with the Keycloak settings below. Can't be one of the reserved names (`api`, `assets`, `login`, `projects`, `mcp`, …). |
+| `DEFAULT_TENANT_SLUG` | your organization's tenant, e.g. `acme`: the dashboard lives at `https://changelog.example.com/acme/`. Its admins sign in with the provider settings below, or with passwords without them. Can't be one of the reserved names (`api`, `assets`, `login`, `projects`, `mcp`, …). |
 | `DEFAULT_TENANT_NAME` | optional: its display name |
 | `SINGLE_TENANT` | `true` to serve only that tenant, at `https://changelog.example.com/` with no slug in any URL (see [Single or multi-tenant](#single-or-multi-tenant)) |
-| `OIDC_ISSUER_URL` | your realm, e.g. `https://auth.example.com/realms/acme` |
+| `OIDC_ISSUER_URL` | optional: your realm, e.g. `https://auth.example.com/realms/acme`, or another provider's issuer (step 4). Leave the `OIDC_*` settings out to sign in with passwords |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the client from step 4 |
-| `OIDC_ADMIN_ROLE` | the client role that grants dashboard access (default `changelog-admin`) |
-| `OIDC_OPERATOR_ROLE` | optional: the client role for the operator console at `/platform`, which creates and deletes tenants, e.g. `changelog-operator`. The console is off until it's set. Use a role of its own, not `OIDC_ADMIN_ROLE` |
+| `OIDC_ROLES_CLAIM` | only for a provider other than Keycloak: the claim holding roles or groups, e.g. `roles` or `groups` |
+| `OIDC_ADMIN_ROLE` | the role that grants dashboard access (default `changelog-admin`) |
+| `OIDC_OPERATOR_ROLE` | optional: the role for the operator console at `/platform`, which creates and deletes tenants, e.g. `changelog-operator`. The console is off until it's set. Use a role of its own, not `OIDC_ADMIN_ROLE` |
 | `OIDC_ALLOWED_EMAIL_DOMAINS` | optional: only verified emails in these domains may sign in |
 | `DASHBOARD_CHANGELOG` | optional: `tenant/project` holding this app's own release notes, shown under **What's new** in the dashboard and, for anonymous visitors, on the landing page at `/` |
-| `MCP_OAUTH_CLIENTS` | optional: the Keycloak client Claude signs in with, e.g. `changelog-alert-mcp`. See [mcp.md](mcp.md) |
+| `MCP_OAUTH_CLIENTS` | optional: the client at the server's provider that Claude signs in with, e.g. `changelog-alert-mcp`. See [mcp.md](mcp.md) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS` | optional: email for invite and reset links. See [Email](#email). |
 | `ENCRYPTION_KEY` | optional: `openssl rand -base64 32`. Lets tenants use their own sign-in provider (**Admins → Sign-in settings**) and encrypts the client secrets they store. Keep a copy outside the server: see [Backups](#backups). |
 
 The compose file sets `TRUST_PROXY=true`, so rate limits see each visitor's real IP (from NPM's `X-Forwarded-For`, and Cloudflare's `CF-Connecting-IP` when the request came through Cloudflare). That's safe only because the container publishes no port: don't add a `ports:` mapping.
 
-## 4. Keycloak client
+## 4. Sign-in provider (optional)
+
+The server's own provider signs in the default tenant's admins and the operator console. It's optional: without the `OIDC_*` settings, admins sign in with email and password (create the first with `create-admin`, below), and you manage tenants with the [`tenant` command](#tenants-without-the-console). Keycloak is the default; for another provider, see [Another provider](#another-provider).
+
+### Keycloak
 
 Create a client in your realm:
 
@@ -96,7 +101,20 @@ How access works:
 - The role is checked at every sign-in. Dashboard sessions last at most 24 hours (`SESSION_MAX_HOURS`), so removing the role in Keycloak locks someone out within a day. To lock them out at once, also remove them under **Admins**, which ends their sessions.
 - **Sign out** ends the Keycloak session too.
 
-**Break-glass:** if Keycloak is down, set `PASSWORD_LOGIN=true` in `.env`, restart (`docker compose up -d`), and create a password admin:
+### Another provider
+
+Any OpenID Connect provider that can put roles or groups in its ID token works: Microsoft Entra ID, Okta, Auth0, Authentik, Zitadel and others. Register a web application with the same redirect and sign-out URIs as above, then set:
+
+- `OIDC_ISSUER_URL`: the provider's issuer (the `issuer` in its `/.well-known/openid-configuration`), with `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+- `OIDC_ROLES_CLAIM`: the claim that holds roles or groups. `roles` for Entra app roles (define `changelog-admin` and `changelog-operator` app roles on the registration and assign them), `groups` for Okta (add a groups claim to the ID token), or your namespaced claim for Auth0 (added by an Action).
+- `OIDC_ADMIN_ROLE` and `OIDC_OPERATOR_ROLE`: the values in that claim. With groups, use the group names, or the ids for providers that send ids (Entra does for groups).
+- `OIDC_DISPLAY_NAME`: the button's label, such as `Microsoft` (default `single sign-on`).
+
+Signing in again (for the console and for managing admins) asks the provider to show its sign-in screen (`prompt=login`, `max_age=0`). Google can't be used here: it sends no roles or groups. Tenants can still use Google for their own sign-in.
+
+### Break-glass and the operator console
+
+**Break-glass:** if the provider is down, set `PASSWORD_LOGIN=true` in `.env`, restart (`docker compose up -d`), and create a password admin:
 
 ```bash
 docker compose exec changelog-alert node --no-warnings=ExperimentalWarning dist/src/cli/create-admin.js you@example.com
@@ -104,7 +122,7 @@ docker compose exec changelog-alert node --no-warnings=ExperimentalWarning dist/
 
 Turn `PASSWORD_LOGIN` off again afterwards.
 
-**Operator console.** `https://changelog.example.com/platform` lists the tenants and creates, renames, disables and deletes them. Set `OIDC_OPERATOR_ROLE`, create that role on the client like the admin role, and give it only to yourself (and anyone else who runs the server). Keycloak asks for your password every time you open the console. A new tenant's first admin gets a one-time invite link, shown once in the console: send it to them privately. They set a password and can then switch the tenant to its own sign-in provider: send them the [tenant admin guide](tenant-admins.md).
+**Operator console.** `https://changelog.example.com/platform` lists the tenants and creates, renames, disables and deletes them. Set `OIDC_OPERATOR_ROLE`, create that role like the admin role, and give it only to yourself (and anyone else who runs the server). The provider asks for your password every time you open the console. A new tenant's first admin gets a one-time invite link, shown once in the console: send it to them privately. They set a password and can then switch the tenant to its own sign-in provider: send them the [tenant admin guide](tenant-admins.md).
 
 **Tenants with their own provider.** A tenant can replace the server's Keycloak (or passwords) with its own provider under **Admins → Sign-in settings**; the server's Keycloak then no longer signs anyone in to that tenant, and its MCP sign-in stops too (API tokens keep working). If a tenant's provider breaks and nobody can sign in, use **Break-glass** on the tenant's page in the operator console: it switches the tenant to passwords and gives you a one-time link for one of its admins. The default tenant gets a **Use the server's Keycloak again** button there afterwards. Without the console (Keycloak itself down), use the command line:
 
@@ -115,6 +133,17 @@ docker compose exec changelog-alert node --no-warnings=ExperimentalWarning dist/
 
 `sign-in-method --tenant acme default` returns the default tenant to the server's Keycloak. Both sign everyone in the tenant out and are recorded in its audit log.
 
+### Tenants without the console
+
+The `tenant` command does what the console does, from the server's shell, with or without a sign-in provider:
+
+```bash
+docker compose exec changelog-alert node --no-warnings=ExperimentalWarning dist/src/cli/tenants.js list
+docker compose exec changelog-alert node --no-warnings=ExperimentalWarning dist/src/cli/tenants.js create acme boss@acme.example "Acme Inc"
+```
+
+`create` prints a one-time invite link for the first admin (72 hours): send it to them privately. The other commands are `rename <slug> <new slug> [new name]`, `disable <slug>`, `enable <slug>` and `delete <slug> --confirm <slug>`. Each is recorded in the tenant's audit log as done from the command line. Locally: `npm run tenant -- list`.
+
 **Rotating `ENCRYPTION_KEY`:** move the old key to `ENCRYPTION_KEY_PREVIOUS` (comma-separated if there are several), set a new `ENCRYPTION_KEY` and restart. Old secrets still decrypt, and each is re-encrypted with the new key when its tenant next saves sign-in settings.
 
 ### Single or multi-tenant
@@ -122,7 +151,7 @@ docker compose exec changelog-alert node --no-warnings=ExperimentalWarning dist/
 The same code runs either way; `SINGLE_TENANT` picks.
 
 - **`SINGLE_TENANT=true`:** one organization, served at the root: `https://changelog.example.com/projects`, `/mcp`, `/login/oidc/callback`, as before tenants existed. There's no operator console, so no one can add a tenant from the web. The tenant is `DEFAULT_TENANT_SLUG` (which then never appears in a URL), or the only one in the database.
-- **Off (the default):** each tenant lives at `/<tenant>/`, and the operator console at `/platform` (with `OIDC_OPERATOR_ROLE`) creates more.
+- **Off (the default):** each tenant lives at `/<tenant>/`, and the operator console at `/platform` (with `OIDC_OPERATOR_ROLE`) or the [`tenant` command](#tenants-without-the-console) creates more.
 
 Switching changes URLs, not data, so you can start single and turn it off later. After switching, update the Keycloak redirect URIs and MCP client addresses to the new form. Old URLs with the slug (`/acme/projects`) redirect to the root in single mode. If the database already holds several tenants, single mode needs `DEFAULT_TENANT_SLUG` to say which one to serve; the others are kept but can't be reached.
 
