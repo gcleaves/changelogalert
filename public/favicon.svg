@@ -1,8 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Changelog Alert">
-  <rect width="32" height="32" rx="7" fill="#14213D"/>
-  <path d="M8.5 5H16l5 5v14.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 7 24.5v-18A1.5 1.5 0 0 1 8.5 5Z" fill="#fff"/>
-  <path d="M16 5v4a1 1 0 0 0 1 1h4Z" fill="#4D8BFF"/>
-  <path d="M10 13h6.5M10 17h4" stroke="#1769FF" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M22 13.2c-3.2 0-5.4 2.5-5.4 5.9v3.1l-1.9 2.7a.9.9 0 0 0 .7 1.4h13.2a.9.9 0 0 0 .7-1.4l-1.9-2.7v-3.1c0-3.4-2.2-5.9-5.4-5.9Z" fill="#FFB000" stroke="#14213D" stroke-width="1.8" stroke-linejoin="round"/>
-  <circle cx="22" cy="28.3" r="1.9" fill="#FFB000" stroke="#14213D" stroke-width="1.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 56 56" role="img" aria-label="Changelog Alert">
+<style>
+.doc{fill:#fff;stroke:#14213D}.fold{fill:#DCE8FF;stroke:#1769FF}.ln{stroke:#1769FF}.grey{stroke:#A9B7CC}.bell{fill:#FFB000;stroke:#14213D}
+@media (prefers-color-scheme:dark){.doc{fill:#14213D;stroke:#F4F7FC}.fold{fill:#1C3F7A;stroke:#4D8BFF}.ln{stroke:#4D8BFF}.grey{stroke:#B7C6DC}.bell{stroke:#F4F7FC}}
+</style>
+<g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M17 10h16l11 11v28a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4Z" class="doc" stroke-width="4"/>
+    <path d="M33 10v8a3 3 0 0 0 3 3h8" class="fold" stroke-width="3.5"/>
+    <path class="ln" d="M20 27h14M20 35h9" stroke-width="4"/>
+    <path d="M20 43h5" class="grey" stroke-width="4"/>
+    <path d="M44 26.4c-6.4 0-10.8 5-10.8 11.8v6.2l-3.8 5.4a1.8 1.8 0 0 0 1.4 2.8h26.4a1.8 1.8 0 0 0 1.4-2.8l-3.8-5.4v-6.2c0-6.8-4.4-11.8-10.8-11.8Z" class="bell" stroke-width="3.6"/>
+    <circle cx="44" cy="56.6" r="3.6" class="bell" stroke-width="2.6"/>
+  </g>
 </svg>
