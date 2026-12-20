@@ -79,6 +79,7 @@ Then turn on **Settings & style → Security → Require identity verification**
 - **Older improvements** without alerting anyone: give an update a past date and tick **Don't show as new**.
 - **Several apps in one list:** **Projects → Collections**.
 - **Write updates from Claude or another AI assistant:** connect it to your workspace's MCP endpoint. See [docs/mcp.md](mcp.md).
+- **Draft updates from CI, publish them on deploy, or export them:** use the REST API with an API token. See [docs/api.md](api.md).
 - **More admins,** or signing in with Google, Microsoft or your own provider: see the [tenant admin guide](tenant-admins.md).
 
 ## If the widget doesn't show

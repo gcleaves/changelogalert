@@ -27,7 +27,7 @@ Deleting projects, rotating keys, seeing the identity secret and managing admins
 
 An API token with **Drafts only** access is offered the read tools plus `create_change` and `update_change`, and those only write drafts: `publish` and `publish_at` are refused, and published or scheduled changes can't be edited. Publishing, deleting and project settings aren't offered at all, and the server's instructions tell the assistant so. Give one to an AI agent that fixes issues or builds features: it drafts each change as it goes, with the pull request as `external_ref`, and a person publishes. Sign-ins with Keycloak or the tenant's provider act fully as the admin.
 
-The same operations are available without an MCP client, over a small REST API: see [docs/api.md](docs/api.md).
+The same operations are available without an MCP client, over a small REST API, which can also export a project's changes: see [api.md](api.md).
 
 Everything an assistant writes goes through the same checks as the dashboard: Markdown is rendered and sanitized the same way, custom CSS is refused if it loads remote resources, and allowed origins and theme values are validated.
 

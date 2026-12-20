@@ -87,9 +87,9 @@ If the server operator renames your tenant, its address changes: register the ne
 
 ## AI assistants (MCP)
 
-Claude and other AI assistants can write, publish and edit updates through your tenant's MCP endpoint, `https://changelog.example.com/<tenant>/mcp`. They act as the admin who connected them. The URL is on each admin's **Account** page. Details are in [mcp.md](mcp.md).
+Claude and other AI assistants can write, publish and edit updates through your tenant's MCP endpoint, `https://changelog.example.com/<tenant>/mcp`. They act as the admin who connected them. The URL is on each admin's **Account** page. Details are in [mcp.md](mcp.md). The same tokens work with the [REST API](api.md), for CI, scripts and exports.
 
-- **API tokens** work with any sign-in method. Each admin creates their own under **Account → AI assistants (MCP)**. A token is read-only or read & write, expires after 30, 90 or 365 days, and keeps working until then, even if the admin loses access at your provider. Disabling or removing the admin revokes their tokens.
+- **API tokens** work with any sign-in method. Each admin creates their own under **Account → AI assistants (MCP)**. A token is read only, drafts only (for AI agents and CI: they write drafts a person publishes) or read & write, expires after 30, 90 or 365 days, and keeps working until then, even if the admin loses access at your provider. Disabling or removing the admin revokes their tokens.
 - **Signing in with your provider** (Google, Keycloak and other providers whose access tokens are JWTs; not Entra) lets an assistant send people to your provider instead:
   1. Register another client at your provider, used only for AI assistants on this server: not the dashboard's client, and not one shared with other services. For Claude, its redirect URIs are `https://claude.ai/api/mcp/auth_callback` (claude.ai and Claude Desktop) and `http://localhost:33418/callback` (Claude Code). With Keycloak, make it a public client and add an **Audience** mapper that puts the dashboard client's ID in the access token's `aud`.
   2. Enter its client ID under **Sign-in settings → AI assistants (MCP)** and save.
