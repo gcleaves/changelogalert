@@ -2,6 +2,7 @@ import type { Admin } from "../repo/admins.js";
 import { assetUrl } from "../assets.js";
 import { html, type SafeHtml } from "./html.js";
 import { tenantBase, tp } from "./paths.js";
+import { iconLinks } from "./head.js";
 
 /** Counts a flash message can show (whole numbers from the URL). */
 export interface FlashCounts { n: number; skip: number }
@@ -89,6 +90,7 @@ export function layout(o: LayoutOptions): string {
 <meta name="base-path" content="${tenantBase()}">
 <meta name="referrer" content="${o.privateUrl ? "same-origin" : "strict-origin-when-cross-origin"}">
 <title>${o.title} · Changelog Alert</title>
+${iconLinks}
 <link rel="stylesheet" href="${assetUrl("/assets/admin.css")}">
 <script src="${assetUrl("/assets/admin.js")}" defer></script>
 ${(o.scripts ?? []).map((s) => html`<script src="${s}" defer></script>`)}

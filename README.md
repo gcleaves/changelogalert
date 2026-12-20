@@ -79,6 +79,7 @@ The seed's sign-in details are at the top of `src/cli/seed.ts` (set `SEED_ADMIN_
 | `DATABASE_PATH` | `./data/changelog.db` | SQLite file (WAL mode); everything lives here |
 | `TRUST_PROXY` | `false` | Behind a proxy on a private network: client IPs (for rate limits) from `X-Forwarded-For`, and from `CF-Connecting-IP` for requests that came through Cloudflare. Never with the port open to the internet |
 | `SECURE_COOKIES` | on if `PUBLIC_URL` is https | Force `Secure` cookies on or off |
+| `NOINDEX` | `false` | Keep search engines out, as for a staging copy: `robots.txt` disallows everything and every response sends `X-Robots-Tag: noindex`. Otherwise `robots.txt` points to `/sitemap.xml`, which lists the landing page and the default tenant's public changelogs |
 | `OIDC_ISSUER_URL` | — | Keycloak realm URL. Turns on Keycloak sign-in for the default tenant and the operator console (https, or http on localhost). Other tenants start on email + password and can set up their own provider (needs `ENCRYPTION_KEY`) |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | The Keycloak client (confidential; leave the secret empty for a public client) |
 | `OIDC_ADMIN_ROLE` | `changelog-admin` | Client role on `OIDC_CLIENT_ID` needed to use the dashboard |

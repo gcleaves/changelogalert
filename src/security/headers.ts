@@ -43,6 +43,8 @@ export function adminHeaders(secure: boolean, formActionOrigins: string[] | ((re
     // no-transform: proxies such as Cloudflare (email obfuscation) mustn't rewrite pages whose CSP blocks their scripts.
     res.setHeader("Cache-Control", "no-store, no-transform");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    // Dashboards and sign-in pages have nothing for search engines.
+    res.setHeader("X-Robots-Tag", "noindex");
     if (secure) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     next();
   };

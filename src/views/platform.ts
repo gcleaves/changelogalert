@@ -5,6 +5,7 @@ import { REDIRECT_DAYS, type Tenant } from "../repo/tenants.js";
 import type { LinkPurpose } from "../repo/userLinks.js";
 import { assetUrl } from "../assets.js";
 import { html, type SafeHtml } from "./html.js";
+import { iconLinks } from "./head.js";
 import { csrfField, errorList, isoTime } from "./layout.js";
 import { AUDIT_LABELS, providerSignOut } from "./pages.js";
 
@@ -31,6 +32,7 @@ export function platformLayout(o: { title: string; operator?: Operator; csrf?: s
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
 <title>${o.title} · Operator console · Changelog Alert</title>
+${iconLinks}
 <link rel="stylesheet" href="${assetUrl("/assets/admin.css")}">
 <script src="${assetUrl("/assets/admin.js")}" defer></script>
 </head>
