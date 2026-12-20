@@ -1,12 +1,12 @@
 :root {
   --bg: #f6f7f9; --card: #fff; --text: #111827; --muted: #6b7280; --border: #e5e7eb;
-  --accent: #4f46e5; --accent-soft: #eef2ff; --danger: #dc2626; --ok: #059669; --warn: #b45309;
+  --accent: #155eef; --accent-fill: #155eef; --accent-hover: #0f4fd1; --accent-soft: #e8f0ff; --danger: #dc2626; --ok: #059669; --warn: #b45309;
   --radius: 10px; --shadow: 0 1px 2px rgb(0 0 0 / .04), 0 1px 8px rgb(0 0 0 / .04);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.5;
   color: var(--text); background: var(--bg);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0b0d12; --card: #151821; --text: #e5e7eb; --muted: #9ca3af; --border: #262a35; --accent-soft: #1e1b4b; --shadow: none; }
+  :root { --bg: #0b0d12; --card: #151821; --text: #e5e7eb; --muted: #9ca3af; --border: #262a35; --accent: #4d8bff; --accent-fill: #1769ff; --accent-hover: #155eef; --accent-soft: #132443; --shadow: none; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -25,7 +25,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 8px
 .topbar nav { display: flex; gap: 18px; align-items: center; }
 .topbar nav a { color: var(--text); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--text) !important; }
-.brand-mark { display: inline-block; width: 18px; height: 18px; border-radius: 6px; background: linear-gradient(135deg, var(--accent), #ec4899); vertical-align: -3px; margin-right: 6px; }
+.brand-mark { display: inline-block; width: 20px; height: 20px; border-radius: 5px; background: url("/favicon.svg") center / contain no-repeat; vertical-align: -4px; margin-right: 7px; }
 main { max-width: 1180px; margin: 0 auto; padding: 24px; }
 main.narrow { max-width: 420px; padding-top: 10vh; }
 
@@ -71,8 +71,8 @@ button, .button {
   padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer;
 }
 button:hover, .button:hover { background: var(--bg); text-decoration: none; }
-.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.primary:hover { background: #4338ca; }
+.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
+.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 button.small { padding: 4px 10px; font-size: 12px; }
 button.link { border: 0; background: none; padding: 0; color: var(--muted); font-weight: 400; }
