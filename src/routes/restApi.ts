@@ -1,5 +1,6 @@
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
+import type { ExportFile } from "../content/exchange.js";
 import { buildOperations, ToolError } from "../mcp/server.js";
 import type { TenantRepos } from "../repo/index.js";
 import type { Tenant } from "../repo/tenants.js";
@@ -60,7 +61,8 @@ export function restApiRoutes(d: Deps): Router {
    * Runs an operation with the URL's parameters, the query string and the
    * JSON body as its arguments (the URL wins). `created` turns 200 into 201.
    */
-  const op = (name: string, args: (req: Request) => Record<string, unknown>, created?: (out: Record<string, unknown>) => boolean) =>
+  const op = (name: string, args: (req: Request) => Record<string, unknown>, created?: (out: Record<string, unknown>) => boolean,
+    audit?: (out: Record<string, unknown>, repos: TenantRepos) => [action: string, detail: Record<string, unknown>]) =>
     (req: Request, res: Response) => {
       const repos = res.locals.repos as TenantRepos;
       const principal = res.locals.principal;
@@ -77,6 +79,7 @@ export function restApiRoutes(d: Deps): Router {
       try {
         const out = o.run(parsed.data) as Record<string, unknown>;
         console.info(`[api] ${repos.tenant.slug}: ${principal.admin.email} (${principal.via}) ${name}`);
+        if (audit) repos.audit.record({ id: principal.admin.id, email: principal.admin.email }, ...audit(out, repos), clientIp(req));
         res.status(created?.(out) ? 201 : 200).json(out);
       } catch (err) {
         if (!(err instanceof ToolError)) throw err;
@@ -94,6 +97,10 @@ export function restApiRoutes(d: Deps): Router {
 
   r.get("/api/v1/projects", op("list_projects", () => ({})));
   r.get("/api/v1/projects/:project", op("get_project", (req) => ({ project: req.params.project })));
+  r.get("/api/v1/projects/:project/export", op("export_changes", (req) => ({ project: req.params.project }), undefined, (out, repos) => {
+    const file = out as unknown as ExportFile;
+    return ["entries.exported", { project: repos.projects.bySlug(file.project.slug)?.id, count: file.updates.length, via: "API" }];
+  }));
   r.get("/api/v1/projects/:project/changes", op("list_changes", (req) => ({ ...query(req, ["limit"]), project: req.params.project })));
   r.post("/api/v1/projects/:project/changes", op("create_change", (req) => ({ ...body(req), project: req.params.project }), (out) => !out.already_existed));
   r.get("/api/v1/projects/:project/changes/:id", op("get_change", (req) => ({ project: req.params.project, change_id: id(req.params.id) })));

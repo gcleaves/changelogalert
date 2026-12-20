@@ -2,6 +2,7 @@ import type { TenantLimits } from "../extensions.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { exportFile } from "../content/exchange.js";
 import { plainText, renderMarkdown } from "../content/markdown.js";
 import { CATEGORIES, CATEGORY_CASES, UNREAD_CORNERS, UNREAD_RINGS, UNREAD_SIZES, UNREAD_STYLES, CATEGORY_SHAPES, CATEGORY_STYLES, LabelsSchema, POSITIONS, SCHEMES, ThemeSchema, validateCustomCss } from "../content/style.js";
 import { entryProblems, extraProblems, LIMITS, MAX_EXTERNAL_REF, NameSchema, parseOrigins, RELEASE_RE, RELEASE_RULE, SlugSchema } from "../content/validate.js";
@@ -301,6 +302,19 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
   tool("get_change", "Get change", "One change in full, including its Markdown description and its translations.",
     { project: ProjectRef, change_id: ChangeId }, { readOnlyHint: true },
     ({ project: ref, change_id }) => { const p = project(ref); return changeDetail(p, change(p, change_id)); });
+
+  /**
+   * REST only (GET /projects/:project/export): the dashboard's export file,
+   * every change with its translations. Too big for a model's context, so
+   * it's no MCP tool.
+   */
+  ops.set("export_changes", {
+    shape: { project: ProjectRef },
+    run: ({ project: ref }) => {
+      const p = project(String(ref));
+      return exportFile(p, c.entries.listForAdmin(p.id), Date.now(), (id) => c.entries.translations(p.id, id));
+    },
+  });
 
   if (c.access === "read") return done();
   const draftOnly = c.access === "draft";

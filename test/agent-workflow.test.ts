@@ -175,6 +175,31 @@ test("agent workflow: the REST API runs the same operations with API tokens", as
   assert.equal((await draftApi.patch(`/projects/${p.slug}/changes/${created.body.id}`, { title: "Changed" })).status, 403);
 });
 
+test("agent workflow: any token exports a project's changes over the REST API as an importable file", async () => {
+  const t = testApp();
+  const p = makeProject(t);
+  t.repos.projects.update(p.id, { ...p, language: "en", languages: ["es"] });
+  const live = makeEntry(t, p.id, { title: "Dark mode" });
+  t.repos.entries.setTranslations(p.id, live, { es: { title: "Modo oscuro", summary: "", body_md: "", body_html: "", cta_label: null } });
+  makeEntry(t, p.id, { title: "Not yet", status: "draft", published_at: null });
+
+  const res = await api(t, token(t, "read")).get(`/projects/${p.slug}/export`);
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.headers["cache-control"], "no-store");
+  assert.equal(res.body.format, exportFile(p, []).format);
+  assert.equal(res.body.project.slug, p.slug);
+  assert.deepEqual(res.body.updates.map((u: { title: string }) => u.title).sort(), ["Dark mode", "Not yet"]);
+  assert.equal(res.body.updates.find((u: { title: string }) => u.title === "Dark mode").translations.es.title, "Modo oscuro");
+  assert.deepEqual(parseImport(res.body).errors, [], "the dashboard's Import takes it");
+
+  // By id too; recorded like the dashboard's export; an unknown project is a 404.
+  assert.equal((await api(t, token(t, "draft")).get(`/projects/${p.id}/export`)).body.updates.length, 2);
+  const event = t.repos.audit.list().find((e) => e.action === "entries.exported");
+  assert.deepEqual(event?.detail, { project: p.id, count: 2, via: "API" });
+  assert.equal((await api(t, token(t, "read")).get("/projects/nope/export")).status, 404);
+  assert.equal((await api(t, null).get(`/projects/${p.slug}/export`)).status, 401);
+});
+
 test("agent workflow: the widget API still answers in single-tenant mode, next to the REST API", async () => {
   const t = testApp({ SINGLE_TENANT: "true", DEFAULT_TENANT_SLUG: "org" });
   const p = makeProject(t);

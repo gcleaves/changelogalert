@@ -1,6 +1,6 @@
 # REST API
 
-A small JSON API for CI, deploy scripts and anything else that isn't an MCP client. It does the same jobs as the [MCP tools](mcp.md), with the same checks, so a draft made from a GitHub Action looks exactly like one made in the dashboard or by Claude.
+A small JSON API for CI, deploy scripts, backups and anything else that isn't an MCP client. It does the same jobs as the [MCP tools](mcp.md), with the same checks, so a draft made from a GitHub Action looks exactly like one made in the dashboard or by Claude. It can also export a project's changes, in the same file as the dashboard's **Export all**.
 
 ## Address and tokens
 
@@ -16,7 +16,7 @@ Each token has one of three levels of access:
 
 | Access | Can |
 | --- | --- |
-| Read only | Read projects and changes |
+| Read only | Read and export projects and changes |
 | Drafts only | Also create drafts and edit drafts. Can't publish, edit what's published or scheduled, delete, or change projects. For AI agents and CI jobs that draft updates for a person to review |
 | Read & write | Everything below, including publishing. For the deploy job that publishes a release |
 
@@ -33,6 +33,7 @@ Tokens expire after 30, 90 or 365 days and stop working when their admin is disa
 | `GET /projects/:project/changes` | read | Its changes, newest first. Query: `status` (`draft`, `scheduled`, `published`), `external_ref`, `release`, `limit` (1–200, default 50) |
 | `POST /projects/:project/changes` | drafts | Creates a change (fields below). **201** when created; **200** with `already_existed: true` and the existing change when one already has the same `external_ref` |
 | `GET /projects/:project/changes/:id` | read | One change, with its Markdown and translations |
+| `GET /projects/:project/export` | read | Every change of the project, drafts included, as an [export file](#exporting-a-project) |
 | `PATCH /projects/:project/changes/:id` | drafts | Edits it; fields left out are kept, `null` clears. With a drafts-only token, only drafts |
 | `POST /projects/:project/changes/:id/publish` | write | Publishes it now, or at `publish_at` in the body |
 | `POST /projects/:project/changes/:id/unpublish` | write | Back to draft |
@@ -52,6 +53,34 @@ Tokens expire after 30, 90 or 365 days and stop working when their admin is disa
 | `publish`, `publish_at` | Publish now, or schedule (ISO 8601). Write access only |
 | `show_as_new` | `false` lists it without alerting anyone |
 | `pinned`, `ends_at`, `button_text`, `button_link`, `audience`, `translations` | As in [the MCP tools](mcp.md#what-an-assistant-can-do) |
+
+### Exporting a project
+
+`GET /projects/:project/export` answers with the file the dashboard's **Export all** downloads: every change, drafts and scheduled ones included, with its title, summary, Markdown, category, status, date, button, pin, end date, audience, reference, release and translations. Ids and read statistics aren't included. **Import** on a project's Changelog page takes the file, on this server or another one, so it doubles as a backup.
+
+```json
+{
+  "format": "changelog-alert/updates",
+  "version": 1,
+  "exported_at": "2026-12-20T09:00:00.000Z",
+  "project": { "name": "My app", "slug": "my-app" },
+  "updates": [
+    {
+      "title": "Dark mode",
+      "summary": "Easier on the eyes at night.",
+      "body_markdown": "Turn it on in **Settings → Appearance**.",
+      "category": "new",
+      "status": "published",
+      "published_at": "2026-12-18T10:00:00.000Z",
+      "external_ref": "https://github.com/acme/my-app/pull/123",
+      "release": "v2.4.0",
+      "translations": { "es": { "title": "Modo oscuro", "summary": "", "body_markdown": "" } }
+    }
+  ]
+}
+```
+
+Fields an update doesn't use are left out. Exports are recorded in the tenant's audit log, as in the dashboard.
 
 ### Errors
 
@@ -83,6 +112,9 @@ curl -sS -G "$API/changes" -H "Authorization: Bearer $TOKEN" \
 
 # After deploying v2.4.0, publish its updates.
 curl --fail-with-body -sS -X POST "$API/releases/v2.4.0/publish" -H "Authorization: Bearer $PUBLISH_TOKEN"
+
+# Save every update to a file (a read-only token is enough).
+curl --fail-with-body -sS "$API/export" -H "Authorization: Bearer $READ_TOKEN" -o my-app-updates.json
 ```
 
 ### GitHub Actions: draft an update when a labelled pull request merges

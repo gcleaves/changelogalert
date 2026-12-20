@@ -110,7 +110,7 @@ const FEATURES: [string, string][] = [
   ["Slack, Teams and Discord", "Post each update to your team or community as it goes live, or to any endpoint as signed JSON."],
   ["Write with Markdown", "Images, tables, code, a button to the new feature, scheduling, pinning, end dates, and drafts until you're ready."],
   ["Know what landed", "See how many people saw each update, opened it and clicked through, without tracking anything else."],
-  ["Works with AI assistants", "Connect Claude or another assistant over MCP and ask it to draft, publish or tidy up your updates."],
+  ["Works with AI assistants and CI", "Connect Claude over MCP, or call the REST API from CI and scripts, to draft, publish and export your updates."],
 ];
 
 /** Paths on this site (not protocol-relative), https: and mailto:; at most `max`. */
