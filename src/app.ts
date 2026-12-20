@@ -97,7 +97,10 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
   const selfOrigin = new URL(config.publicUrl).origin;
   const auth = createAuth({ sessions, secure: config.secureCookies, selfOrigin, rememberWorkspace: !single });
 
-  const oidc = config.oidc ? createOidc(config.oidc) : null;
+  // Keycloak always sends auth_time, so a re-authentication is checked against it. Other
+  // providers (OIDC_ROLES_CLAIM) may not: they're also asked for prompt=login, and auth_time
+  // is checked when they send it, as for tenants' own providers.
+  const oidc = config.oidc ? createOidc(config.oidc, config.oidc.rolesClaim ? { requireAuthTime: false, freshPrompt: true } : {}) : null;
   const keys = config.encryptionKeys;
   /**
    * How each tenant signs in (security/signIn.ts). Keycloak from the

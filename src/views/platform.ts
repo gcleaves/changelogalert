@@ -20,7 +20,7 @@ const FLASH: Record<string, string> = {
   disabled: "Tenant disabled. Its admins were signed out; its dashboard, MCP endpoint and widgets are off.",
   enabled: "Tenant enabled.",
   deleted: "Tenant deleted.",
-  "server-sign-in": "The tenant signs in with the server's Keycloak again. Everyone was signed out.",
+  "server-sign-in": "The tenant signs in with the server's own sign-in again. Everyone was signed out.",
 };
 
 export function platformLayout(o: { title: string; operator?: Operator; csrf?: string; flash?: string; body: SafeHtml; narrow?: boolean; nav?: { label: string; path: string }[] }): string {
@@ -66,15 +66,15 @@ export function platformLoginPage(o: { available: boolean; providerName?: string
     ? html`<p><a class="button ${o.providerSignOut ? "" : "primary "}block" href="/platform/login${o.reauth ? `?reauth=1${o.back ? `&back=${o.back}` : ""}` : ""}">Sign in with ${o.providerName ?? "Keycloak"}</a></p>
       <p class="muted small">For the people who run this server. Tenant admins sign in at their tenant's address.</p>`
     : o.noRole
-      ? html`<p class="muted">The operator console is off until <code>OIDC_OPERATOR_ROLE</code> names the Keycloak client role its operators hold. Use a role of its own, not the dashboard's admin role.</p>`
-      : html`<p class="muted">The operator console needs the server's Keycloak (the <code>OIDC_*</code> settings). Without it, break-glass is the <code>sign-in-method</code> command.</p>`}
+      ? html`<p class="muted">The operator console is off until <code>OIDC_OPERATOR_ROLE</code> names the role its operators hold (a Keycloak client role, or a value of the <code>OIDC_ROLES_CLAIM</code> claim). Use a role of its own, not the dashboard's admin role.</p>`
+      : html`<p class="muted">The operator console needs the server's own sign-in (the <code>OIDC_*</code> settings). Without it, manage tenants with the <code>tenant</code> command, and break-glass is the <code>sign-in-method</code> command.</p>`}
 </div>`;
 }
 
 type TenantRow = Tenant & { admins: number; projects: number };
 
 const signInLabel = (t: Tenant, isDefault: boolean, serverKeycloak: boolean) =>
-  t.auth_mode === "oidc" ? "Own provider" : t.auth_mode === "password" ? "Passwords" : isDefault && serverKeycloak ? "Server Keycloak" : "Passwords";
+  t.auth_mode === "oidc" ? "Own provider" : t.auth_mode === "password" ? "Passwords" : isDefault && serverKeycloak ? "Server sign-in" : "Passwords";
 
 export function tenantsPage(o: {
   tenants: TenantRow[]; csrf: string; defaultSlug: string | null; serverKeycloak: boolean; publicUrl: string;
@@ -113,7 +113,7 @@ ${errorList(o.errors)}
       <label>First admin's email <input type="email" name="email" value="${v.email ?? ""}" required autocomplete="off"></label>
       ${o.email ? html`<label class="check"><input type="checkbox" name="send_email" value="1" checked> Email them the invite link</label>` : ""}
       <button type="submit" class="primary">Create tenant</button>
-    </form>` : html`<p class="muted">Set <code>DEFAULT_TENANT_SLUG</code> on the server first, so it knows which tenant its own Keycloak and old URLs belong to.</p>`}
+    </form>` : html`<p class="muted">Set <code>DEFAULT_TENANT_SLUG</code> on the server first, so it knows which tenant its own sign-in and old URLs belong to.</p>`}
   </section>
 </div>`;
 }
@@ -179,7 +179,7 @@ ${o.section ?? ""}
       <button type="submit" class="danger">Switch to passwords and create link</button>
     </form>
   </details>
-  ${o.isDefault && o.serverKeycloak && t.auth_mode !== null ? html`<form method="post" action="/platform/tenants/${id}/server-sign-in" class="inline" data-confirm="Sign this tenant in with the server's Keycloak again? Everyone in it is signed out.">${csrfField(o.csrf)}<button type="submit" class="small">Use the server's Keycloak again</button></form>` : ""}
+  ${o.isDefault && o.serverKeycloak && t.auth_mode !== null ? html`<form method="post" action="/platform/tenants/${id}/server-sign-in" class="inline" data-confirm="Sign this tenant in with the server's own sign-in again? Everyone in it is signed out.">${csrfField(o.csrf)}<button type="submit" class="small">Use the server's sign-in again</button></form>` : ""}
 </section>
 
 <section class="card stack">

@@ -16,6 +16,7 @@
     "demo": "node scripts/demo-host.mjs",
     "create-admin": "tsx src/cli/create-admin.ts",
     "sign-in-method": "tsx src/cli/sign-in-method.ts",
+    "tenant": "tsx src/cli/tenants.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p widget/tsconfig.json --noEmit && tsc -p test/tsconfig.json --noEmit",
     "test": "npm run build:assets && npm run typecheck && tsx --test test/*.test.ts",
     "seed": "tsx src/cli/seed.ts"

@@ -373,5 +373,5 @@ test("mcp+keycloak: Keycloak tokens aren't accepted unless MCP_OAUTH_CLIENTS is 
   const t = kcApp({ MCP_OAUTH_CLIENTS: "" });
   assert.equal((await mcp(t, await kc.accessToken(claims())).call("tools/list")).status, 401);
   assert.equal((await request(t.app).get("/.well-known/oauth-protected-resource/org/mcp")).status, 404);
-  assert.throws(() => loadConfig({ MCP_OAUTH_CLIENTS: "claude" } as NodeJS.ProcessEnv), /needs Keycloak sign-in/);
+  assert.throws(() => loadConfig({ MCP_OAUTH_CLIENTS: "claude" } as NodeJS.ProcessEnv), /needs the server's sign-in/);
 });

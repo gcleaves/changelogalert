@@ -2,15 +2,22 @@ import path from "node:path";
 import { tenantSlugProblem } from "./repo/tenants.js";
 import { parseKey } from "./security/secretBox.js";
 
-/** Keycloak (or any OpenID Connect provider) sign-in for the dashboard. */
+/** The server's own OpenID Connect sign-in (Keycloak by default) for the default tenant and the operator console. */
 export interface OidcConfig {
   /** Realm URL, e.g. https://auth.example.com/realms/acme */
   issuerUrl: string;
   clientId: string;
   /** Empty for a public client (PKCE only); Keycloak clients are usually confidential. */
   clientSecret: string;
-  /** Client role (on clientId) an account needs to use the dashboard. */
+  /** Role an account needs to use the dashboard. */
   adminRole: string;
+  /**
+   * Where roles are read from: a claim in the ID token or this client's access
+   * token, such as "roles" (Entra app roles) or "groups" (Okta); dots reach
+   * nested claims. Null means Keycloak's client roles,
+   * resource_access.<clientId>.roles.
+   */
+  rolesClaim: string | null;
   /**
    * Client role needed for the operator console (/platform). No default: the
    * console stays off until it's set, so tenant admins never become operators
@@ -132,20 +139,23 @@ function loadOidc(env: NodeJS.ProcessEnv): OidcConfig | null {
   if (!clientId) throw new Error("OIDC_CLIENT_ID is required when OIDC_ISSUER_URL is set.");
   const adminRole = (env.OIDC_ADMIN_ROLE ?? "changelog-admin").trim();
   if (!adminRole) throw new Error("OIDC_ADMIN_ROLE must not be empty.");
+  const rolesClaim = (env.OIDC_ROLES_CLAIM ?? "").trim() || null;
+  if (rolesClaim && !/^[A-Za-z0-9_:/.-]{1,200}$/.test(rolesClaim)) throw new Error(`OIDC_ROLES_CLAIM is not a claim name: ${rolesClaim}`);
   return {
     issuerUrl,
     clientId,
     clientSecret: env.OIDC_CLIENT_SECRET ?? "",
     adminRole,
+    rolesClaim,
     operatorRole: (env.OIDC_OPERATOR_ROLE ?? "").trim() || null,
     allowedEmailDomains: list(env.OIDC_ALLOWED_EMAIL_DOMAINS),
-    displayName: (env.OIDC_DISPLAY_NAME ?? "").trim() || "Keycloak",
+    displayName: (env.OIDC_DISPLAY_NAME ?? "").trim() || (rolesClaim ? "single sign-on" : "Keycloak"),
   };
 }
 
 function loadMcp(env: NodeJS.ProcessEnv, oidc: OidcConfig | null): McpConfig {
   const oauthClients = idList(env.MCP_OAUTH_CLIENTS);
-  if (oauthClients.length && !oidc) throw new Error("MCP_OAUTH_CLIENTS needs Keycloak sign-in (OIDC_ISSUER_URL) to be configured.");
+  if (oauthClients.length && !oidc) throw new Error("MCP_OAUTH_CLIENTS needs the server's sign-in (OIDC_ISSUER_URL) to be configured.");
   return { apiTokens: bool(env.API_TOKENS, true), oauthClients };
 }
 

@@ -71,7 +71,7 @@ export function createSignIn(d: Deps) {
     if (boxed && !d.box) throw new SecretBoxError("ENCRYPTION_KEY isn't set on the server, so the client secret can't be read.");
     const secret = boxed ? d.box!.decrypt(boxed, secretContext(tenantId)) : "";
     const oidc = createOidc(
-      { issuerUrl: settings.issuer, clientId: settings.clientId, clientSecret: secret, adminRole: "", operatorRole: null, allowedEmailDomains: [], displayName: settings.label },
+      { issuerUrl: settings.issuer, clientId: settings.clientId, clientSecret: secret, adminRole: "", rolesClaim: null, operatorRole: null, allowedEmailDomains: [], displayName: settings.label },
       { fetch: d.fetch, requireAuthTime: false, freshPrompt: settings.preset !== "google" },
     );
     providers.set(key, { fp, oidc });
