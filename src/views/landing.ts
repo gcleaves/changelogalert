@@ -26,7 +26,7 @@ a{color:var(--accent)}
 .whats-new:hover{filter:brightness(.97)}
 .whats-new:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px}
-.mark{width:24px;height:24px;border-radius:6px;background:url("${ICON_URL}") center/contain no-repeat}
+.mark{width:26px;height:26px;background:url("${ICON_URL}") center/contain no-repeat}
 .hero{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center;padding:56px 0 72px}
 .eyebrow{display:inline-block;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:4px 10px;border-radius:999px;margin-bottom:18px}
 h1{font-size:clamp(34px,5vw,52px);line-height:1.08;letter-spacing:-.02em;margin:0 0 20px}

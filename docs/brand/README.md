@@ -8,9 +8,8 @@ The name and logo aren't covered by the code's licences. You may use them unchan
 |---|---|
 | `logo-light.svg`, `logo-dark.svg` | The logo with the wordmark, for light and dark backgrounds |
 | `mark-light.svg`, `mark-dark.svg` | The mark alone, for 48 px and up |
-| `icon.svg` | The simplified mark on a navy tile, for small sizes: favicon, app icon, next to page titles. The same file as `public/favicon.svg` |
-
-Below 48 px, use `icon.svg`: the full mark's details blur at small sizes.
+| `icon.svg` | The mark cropped tight, switching to the dark colours when the browser or system is in dark mode: the favicon and the mark next to page titles. The same file as `public/favicon.svg` |
+| `icon-tile.svg` | The mark simplified on a navy tile, for square avatars and app icons, and anywhere it must read at 16 px |
 
 The wordmark is text in Inter (weight 750), falling back to the system font where Inter isn't installed. For print or anywhere the font must match exactly, convert the text to outlines first.
 
