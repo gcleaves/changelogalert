@@ -337,7 +337,7 @@ async function crawl(t: TestApp, agent: ReturnType<typeof request.agent>, start:
     if (!/html/.test(String(res.headers["content-type"]))) continue;
     for (const u of urlsIn(res.text)) {
       if (/^(?:https?:|mailto:|#|data:)/.test(u) || u === "") continue;
-      if (u.startsWith("/assets/") || u.split("?")[0] === "/widget.js") continue;
+      if (u.startsWith("/assets/") || ["/widget.js", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png"].includes(u.split("?")[0]!)) continue;
       if (u === `/${tenant}`) continue; // base-path meta
       if (u === "/login") continue; // "Not your workspace?": the finder, outside every tenant
       if (!u.startsWith(`/${tenant}/`)) { problems.push(`${url} links outside its tenant: ${u}`); continue; }

@@ -6,6 +6,7 @@ import type { Admin } from "./repo/admins.js";
 import type { TenantRepos } from "./repo/index.js";
 import type { Tenant } from "./repo/tenants.js";
 import type { SafeHtml } from "./views/html.js";
+import type { SitemapPage } from "./routes/seo.js";
 
 /**
  * Extension points, for code that runs this server with more on top (such as a
@@ -88,6 +89,8 @@ export interface Extensions {
    * when `landing` replaces the page.
    */
   landingExtras?(): LandingExtras;
+  /** Pages the extensions add, for /sitemap.xml (paths on this site). Called on each request for it. */
+  sitemap?(): SitemapPage[];
   /** Extra routes outside every tenant, such as sign-up or a payment provider's webhook. Mounted before the tenant routes. */
   routes?(app: Express): void;
   dashboard?: {

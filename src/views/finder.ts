@@ -1,6 +1,7 @@
 import { assetUrl } from "../assets.js";
 import { RESERVED_SLUGS, TENANT_SLUG } from "../repo/tenants.js";
 import { html } from "./html.js";
+import { iconLinks } from "./head.js";
 
 /**
  * /login in multitenant mode: workspaces live at /<slug>/, so this page asks
@@ -48,6 +49,7 @@ export function finderPage(o: FinderPageOptions): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Changelog Alert</title>
+${iconLinks}
 <link rel="stylesheet" href="${assetUrl("/assets/admin.css")}">
 </head>
 <body>

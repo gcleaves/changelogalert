@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { assetUrl } from "../assets.js";
 import type { FooterLink, LandingExtras } from "../extensions.js";
 import { escapeHtml } from "./html.js";
+import { ICON_LINKS, OG_IMAGE_PATH } from "./head.js";
 
 /**
  * The public landing page at / (multitenant mode): what the service does. No
@@ -92,7 +93,7 @@ const STYLE_HASH = `'sha256-${createHash("sha256").update(CSS).digest("base64")}
 export function landingCsp(widget: boolean): string {
   return [
     "default-src 'none'", `style-src ${STYLE_HASH}`,
-    ...(widget ? ["script-src 'self'", "connect-src 'self'", "img-src https: data:"] : []),
+    ...(widget ? ["script-src 'self'", "connect-src 'self'", "img-src 'self' https: data:"] : ["img-src 'self'"]),
     "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
   ].join("; ");
 }
@@ -131,9 +132,16 @@ export function landingPage(publicUrl: string, widget?: LandingWidget, extras: L
 <title>Changelog Alert: tell your users what's new, inside your app</title>
 <meta name="description" content="Changelog Alert shows your product updates inside your app: unread badges, toasts, banners and a changelog feed, aimed at the right users.">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Changelog Alert">
 <meta property="og:title" content="Changelog Alert">
 <meta property="og:description" content="Tell your users what's new, inside your app.">
+<meta property="og:url" content="${origin}/">
+<meta property="og:image" content="${origin}${OG_IMAGE_PATH}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="${origin}/">
+${ICON_LINKS}
 <style>${CSS}</style>
 </head>
 <body>

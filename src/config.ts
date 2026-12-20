@@ -39,6 +39,8 @@ export interface AppConfig {
    * came through Cloudflare. Never enable it with the port open to the internet.
    */
   trustProxy: boolean;
+  /** Ask search engines to stay away (a staging copy, a private server): robots.txt disallows everything and every response says noindex. */
+  noindex: boolean;
   /** Idle session lifetime in milliseconds. */
   sessionIdleMs: number;
   /** Absolute session lifetime in milliseconds. */
@@ -188,6 +190,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databasePath: env.DATABASE_PATH ?? path.resolve("data", "changelog.db"),
     secureCookies: bool(env.SECURE_COOKIES, isHttps),
     trustProxy: bool(env.TRUST_PROXY, false),
+    noindex: bool(env.NOINDEX, false),
     sessionIdleMs: 1000 * 60 * 60 * Math.min(12, maxHours),
     sessionMaxMs: 1000 * 60 * 60 * maxHours,
     oidc,

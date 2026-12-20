@@ -20,6 +20,7 @@ import { PlatformSessionRepo } from "./repo/platform.js";
 import { widgetApi } from "./routes/widgetApi.js";
 import { publicPageRoutes } from "./routes/publicPage.js";
 import { finderRoutes } from "./routes/finder.js";
+import { publicChangelogPages, seoRoutes } from "./routes/seo.js";
 import { landingCsp, landingPage } from "./views/landing.js";
 import { createNotifier } from "./notify/webhooks.js";
 import { createAuth } from "./security/auth.js";
@@ -163,6 +164,7 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
   app.set("trust proxy", config.trustProxy ? TRUSTED_PROXIES : false);
   app.locals.trustProxy = config.trustProxy;
   app.use(baseHeaders);
+  if (config.noindex) app.use((_req, res, next) => { res.setHeader("X-Robots-Tag", "noindex"); next(); });
 
   /* ------------------------------------------- outside any tenant -- */
 
@@ -175,6 +177,21 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
     res.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
     res.type("application/javascript").sendFile(path.join(PUBLIC_DIR, "widget.js"));
   });
+
+  // robots.txt, sitemap.xml, icons. The sitemap lists the landing page, the extensions'
+  // pages and the primary tenant's public changelogs, looked up on each request.
+  app.use(seoRoutes({
+    publicUrl: config.publicUrl,
+    noindex: config.noindex,
+    pages: () => {
+      const t = primaryTenant();
+      return [
+        ...(single ? [] : [{ path: "/" }]),
+        ...(ext.sitemap?.() ?? []),
+        ...(t ? publicChangelogPages(db, feed, t, prefixOf(t)) : []),
+      ];
+    },
+  }));
 
   app.use("/api/v1/widget", widgetApi({ projects: publicProjects, collections: publicCollections, entries: feed, selfOrigin, plan: widgetPlan, onFeed: ext.onWidgetFeed }));
 

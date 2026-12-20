@@ -107,6 +107,19 @@ function languageLinks(p: PageSource, urlFor: (locale: string) => string): SafeH
   return html`<nav class="langs" aria-label="Languages">${p.locales.map((l) => html`<a href="${urlFor(l)}" hreflang="${l}" lang="${l}" ${l === p.locale ? trustedHtml('aria-current="true"') : ""}>${nativeLanguageName(l)}</a>`)}</nav>`;
 }
 
+/** At most `max` characters, cut at a word, for a meta description. */
+function clip(s: string, max = 200): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > max / 2 ? cut.lastIndexOf(" ") : cut.length)}…`;
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " };
+/** An update's text without its markup, for a meta description. */
+const plainText = (bodyHtml: string) =>
+  bodyHtml.replace(/<[^>]*>/g, " ").replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_m, k: string) => ENTITIES[k]!);
+
 function shell(o: { p: PageSource; nonce: string; title: string; description: string; canonical: string; rss: string; body: SafeHtml; ogType: string; footer?: FooterLink[]; urlFor: (locale: string) => string }): string {
   const alternates = o.p.locales.length > 1
     ? html`${o.p.locales.map((l) => html`<link rel="alternate" hreflang="${l}" href="${o.urlFor(l)}">
@@ -146,7 +159,9 @@ ${o.pages > 1 ? html`<nav class="pages" aria-label="Pages">
   <span>${o.page > 1 ? html`<a href="${pageUrl(o.page - 1)}" rel="prev">← ${p.labels.previous}</a>` : ""}</span>
   <span>${o.page < o.pages ? html`<a href="${pageUrl(o.page + 1)}" rel="next">${p.labels.next} →</a>` : ""}</span>
 </nav>` : ""}`;
-  return shell({ p, nonce: o.nonce, title, description: title, canonical: pageUrl(o.page), rss, body, ogType: "website", footer: o.footer, urlFor: (l) => pageUrl(o.page, l) });
+  const latest = o.entries.slice(0, 4).map((e) => e.title).join(" · ");
+  const description = clip(latest ? `${title}. ${latest}` : title);
+  return shell({ p, nonce: o.nonce, title, description, canonical: pageUrl(o.page), rss, body, ogType: "website", footer: o.footer, urlFor: (l) => pageUrl(o.page, l) });
 }
 
 export function publicEntryPage(o: { project: PageSource; base: string; nonce: string; entry: PublicEntry; footer?: FooterLink[] }): string {
@@ -155,7 +170,7 @@ export function publicEntryPage(o: { project: PageSource; base: string; nonce: s
   const urlFor = (l: string) => `${o.base}/${e.id}${langQuery(p, l)}`;
   const langs = languageLinks(p, urlFor);
   const body = html`<header class="head-links"><a class="back" href="${o.base}${langQuery(p)}">← ${p.labels.allUpdates}</a>${langs}</header>${articleEl(p, o.base, e, true)}`;
-  return shell({ p, nonce: o.nonce, title: `${e.title} · ${p.name}`, description: e.summary || e.title, canonical: urlFor(p.locale), rss: `${o.base}/rss.xml${langQuery(p)}`, body, ogType: "article", footer: o.footer, urlFor });
+  return shell({ p, nonce: o.nonce, title: `${e.title} · ${p.name}`, description: clip(e.summary || plainText(e.body_html)) || e.title, canonical: urlFor(p.locale), rss: `${o.base}/rss.xml${langQuery(p)}`, body, ogType: "article", footer: o.footer, urlFor });
 }
 
 /** XML text: escapeHtml covers &, <, >, quotes; RSS readers take the entity forms. Control characters are dropped. */
