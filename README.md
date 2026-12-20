@@ -1,4 +1,9 @@
-# Changelog Alert
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo-light.svg" alt="Changelog Alert" width="320">
+  </picture>
+</h1>
 
 A self-hosted alternative to Beamer and Changerawr: write product updates in a dashboard and tell your users about them with an embeddable in-app widget.
 
