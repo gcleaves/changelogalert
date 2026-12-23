@@ -1,4 +1,6 @@
-FROM node:22-alpine AS build
+# Built on the builder's own processor, whatever the image is for: emulated, npm
+# crashes and hangs. The result is JavaScript only, so it runs on any.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
