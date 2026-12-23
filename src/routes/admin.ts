@@ -26,7 +26,7 @@ import { ipBucket, RateLimiter, rateLimit } from "../security/rateLimit.js";
 import { safeEqual } from "../security/tokens.js";
 import type { Actor } from "../repo/audit.js";
 import type { LinkPurpose } from "../repo/userLinks.js";
-import { layout, type WhatsNew } from "../views/layout.js";
+import { layout, type FormError, type WhatsNew } from "../views/layout.js";
 import { userHash } from "../security/identity.js";
 import * as pages from "../views/pages.js";
 import * as collectionViews from "../views/collections.js";
@@ -155,12 +155,12 @@ export function adminRoutes(d: Deps): Router {
     return { publicKey: p.publicKey, userId, userHash: userHash(p.identitySecret, userId) };
   };
 
-  const render = (req: Request, res: Response, title: string, body: SafeHtml, opts: { status?: number; scripts?: string[]; narrow?: boolean; privateUrl?: boolean } = {}) => {
+  const render = (req: Request, res: Response, title: string, body: SafeHtml, opts: { status?: number; scripts?: string[]; narrow?: boolean; privateUrl?: boolean; flashNext?: SafeHtml } = {}) => {
     const flash = typeof req.query.ok === "string" ? req.query.ok : undefined;
     const count = (v: unknown) => (typeof v === "string" && /^\d{1,5}$/.test(v) ? Number(v) : 0);
     res.status(opts.status ?? 200).type("html").send(
       layout({
-        title, csrf: auth.csrfToken(req, res), flash, flashCounts: { n: count(req.query.n), skip: count(req.query.skip) }, body, scripts: opts.scripts, narrow: opts.narrow, privateUrl: opts.privateUrl,
+        title, csrf: auth.csrfToken(req, res), flash, flashCounts: { n: count(req.query.n), skip: count(req.query.skip) }, flashNext: opts.flashNext, body, scripts: opts.scripts, narrow: opts.narrow, privateUrl: opts.privateUrl,
         nav: res.locals.admin ? d.dashboard?.nav?.(R(res).tenant) : undefined,
         notice: res.locals.admin ? d.dashboard?.notice?.(R(res).tenant) : undefined,
         // A page holding someone's invite link doesn't show whoever else is signed in on this browser.
@@ -569,13 +569,19 @@ export function adminRoutes(d: Deps): Router {
     }
     const id = R(res).projects.create(name.data, slug.data);
     audit(req, res, "project.created", { project: id, slug: slug.data });
-    res.redirect(303, tp(`/projects/${id}/settings?ok=project-created`));
+    res.redirect(303, tp(`/projects/${id}?ok=project-created`));
+  });
+
+  const setupState = (p: Project, entries: Pick<Entry, "status">[], users: number): pages.SetupState => ({
+    published: entries.some((e) => e.status === "published"), origins: p.allowedOrigins.length > 0, seen: users > 0, publicPage: p.publicPage,
   });
 
   r.get("/projects/:id", (req, res) => {
     const p = loadProject(req, res);
     if (!p) return;
-    render(req, res, p.name, pages.entriesPage({ project: p, entries: R(res).entries.listForAdmin(p.id), stats: R(res).entries.projectStats(p.id), csrf: auth.csrfToken(req, res) }));
+    const entries = R(res).entries.listForAdmin(p.id);
+    const stats = R(res).entries.projectStats(p.id);
+    render(req, res, p.name, pages.entriesPage({ project: p, entries, stats, setup: setupState(p, entries, stats.users), csrf: auth.csrfToken(req, res) }));
   });
 
   /* -------------------------------------------------------- entries -- */
@@ -606,7 +612,7 @@ export function adminRoutes(d: Deps): Router {
       audience_text: audience === "invalid" ? "unreadable_audience exists" : audienceText(audience),
       audience_match: audience && audience !== "invalid" ? audience.match : "all",
       translations: Object.fromEntries(Object.entries(R(res).entries.translations(p.id, e.id)).map(([l, t]) => [l, { title: t.title, summary: t.summary, body_md: t.body_md, cta_label: t.cta_label ?? "" }])),
-    } }));
+    } }), { flashNext: req.query.ok === "published" ? pages.publishedNext(p, setupState(p, [e], R(res).entries.projectStats(p.id).users)) : undefined });
   });
 
   const saveEntry = (req: Request, res: Response, p: Project, existingId: number | null) => {
@@ -817,7 +823,10 @@ export function adminRoutes(d: Deps): Router {
   r.get("/projects/:id/settings", (req, res) => {
     const p = loadProject(req, res);
     if (!p) return;
-    render(req, res, `${p.name} settings`, pages.settingsPage({ project: p, values: settingsValues(p), csrf: auth.csrfToken(req, res), publicBase: publicBase(res) }), { scripts: [assetUrl("/widget.js")] });
+    render(req, res, `${p.name} settings`, pages.settingsPage({ project: p, values: settingsValues(p), csrf: auth.csrfToken(req, res), publicBase: publicBase(res) }), {
+      scripts: [assetUrl("/widget.js")],
+      flashNext: req.query.ok === "saved" ? pages.savedNext(p, setupState(p, R(res).entries.listForAdmin(p.id), R(res).entries.projectStats(p.id).users)) : undefined,
+    });
   });
 
   /** Collects `prefix.key` form fields into an object. */
@@ -827,41 +836,42 @@ export function adminRoutes(d: Deps): Router {
   r.post("/projects/:id/settings", (req, res) => {
     const p = loadProject(req, res);
     if (!p) return;
-    const errors: string[] = [];
+    const errors: FormError[] = [];
+    const problem = (field: string | undefined, ...messages: string[]) => errors.push(...messages.map((message) => ({ message, field })));
     const name = NameSchema.safeParse(req.body.name);
     const slug = SlugSchema.safeParse(req.body.slug);
-    if (!name.success) errors.push(name.error.issues[0]!.message);
-    if (!slug.success) errors.push(slug.error.issues[0]!.message);
-    else if (R(res).projects.slugTaken(slug.data, p.id)) errors.push("That slug is already used by another project or collection.");
+    if (!name.success) problem("project-name", name.error.issues[0]!.message);
+    if (!slug.success) problem("project-slug", slug.error.issues[0]!.message);
+    else if (R(res).projects.slugTaken(slug.data, p.id)) problem("project-slug", "That slug is already used by another project or collection.");
 
     const { origins, errors: originErrors } = parseOrigins(str(req.body.allowedOrigins).split(/[\n,]/).map((s) => s.trim()).filter(Boolean));
-    errors.push(...originErrors);
+    problem("allowed-origins", ...originErrors);
     const { urls: webhooks, errors: webhookErrors } = parseWebhooks(str(req.body.webhooks).split(/\s+/).filter(Boolean));
-    errors.push(...webhookErrors);
+    problem("webhook-urls", ...webhookErrors);
 
     // "Same as accent" stores no colour for New, so it follows later accent changes.
     // A ticked "same as …" box empties its colour, which then follows the other one.
     const follow = [req.body.follow].flat().filter((f): f is keyof typeof FOLLOWING_COLORS => typeof f === "string" && Object.hasOwn(FOLLOWING_COLORS, f));
     const theme = ThemeSchema.safeParse({ ...group(req.body, "theme"), ...Object.fromEntries(follow.map((f) => [f, ""])) });
-    if (!theme.success) for (const i of theme.error.issues) errors.push(`Theme ${i.path.join(".")}: ${i.message}`);
+    if (!theme.success) for (const i of theme.error.issues) problem(undefined, `Theme ${i.path.join(".")}: ${i.message}`);
     const labels = LabelsSchema.safeParse(group(req.body, "labels"));
-    if (!labels.success) for (const i of labels.error.issues) errors.push(`Text ${i.path.join(".")}: ${i.message}`);
+    if (!labels.success) for (const i of labels.error.issues) problem(undefined, `Text ${i.path.join(".")}: ${i.message}`);
     // A form without the fields (an older page) keeps the project's languages.
     const langs = parseLanguages(req.body.language === undefined ? p.language : str(req.body.language),
       req.body.languages === undefined ? p.languages : str(req.body.languages).split(/[\s,;]+/));
-    errors.push(...langs.errors);
+    problem("cla-other-languages", ...langs.errors);
     if (langs.languages.some((l) => !p.languages.includes(l))) {
       const refused = R(res).limits.refuse("languages");
-      if (refused) errors.push(`Languages: ${refused}`);
+      if (refused) problem("cla-other-languages", `Languages: ${refused}`);
     }
     const labelTranslations = labelOverrides(group(req.body, "labelsFor"), langs.languages, p.labelTranslations);
-    if (!labelTranslations.ok) errors.push(...labelTranslations.errors);
+    if (!labelTranslations.ok) problem(undefined, ...labelTranslations.errors);
     const css = validateCustomCss(str(req.body.customCss));
-    if (!css.ok) errors.push(...css.errors.map((e) => `Custom CSS: ${e}`));
+    if (!css.ok) problem("custom-css", ...css.errors.map((e) => `Custom CSS: ${e}`));
     else if (css.css !== p.customCss && css.css.trim()) {
       // CSS already saved can stay (and be removed); new CSS needs a plan that has it.
       const refused = R(res).limits.refuse("customCss");
-      if (refused) errors.push(`Custom CSS: ${refused}`);
+      if (refused) problem("custom-css", `Custom CSS: ${refused}`);
     }
 
     const values: pages.SettingsValues = {
@@ -952,7 +962,7 @@ export function adminRoutes(d: Deps): Router {
     name: c.name, slug: c.slug, projectIds: c.projectIds, styleProjectId: c.styleProjectId,
     allowedOrigins: c.allowedOrigins.join("\n"), requireIdentity: c.requireIdentity, publicPage: c.publicPage,
   });
-  const collectionPage = (req: Request, res: Response, c: Collection, values: collectionViews.CollectionValues, errors?: string[]) =>
+  const collectionPage = (req: Request, res: Response, c: Collection, values: collectionViews.CollectionValues, errors?: FormError[]) =>
     render(req, res, c.name, collectionViews.collectionPage({
       collection: c, projects: R(res).projects.list(), values, errors, csrf: auth.csrfToken(req, res),
       publicUrl: d.publicUrl, publicBase: publicBase(res),
@@ -990,14 +1000,15 @@ export function adminRoutes(d: Deps): Router {
   r.post("/collections/:id", (req, res) => {
     const c = loadCollection(req, res);
     if (!c) return;
-    const errors: string[] = [];
+    const errors: FormError[] = [];
+    const problem = (field: string, ...messages: string[]) => errors.push(...messages.map((message) => ({ message, field })));
     const name = NameSchema.safeParse(req.body.name);
     const slug = SlugSchema.safeParse(req.body.slug);
-    if (!name.success) errors.push(name.error.issues[0]!.message);
-    if (!slug.success) errors.push(slug.error.issues[0]!.message);
-    else if (R(res).collections.slugTaken(slug.data, c.id)) errors.push("That slug is already used by a project or another collection.");
+    if (!name.success) problem("collection-name", name.error.issues[0]!.message);
+    if (!slug.success) problem("collection-slug", slug.error.issues[0]!.message);
+    else if (R(res).collections.slugTaken(slug.data, c.id)) problem("collection-slug", "That slug is already used by a project or another collection.");
     const { origins, errors: originErrors } = parseOrigins(str(req.body.allowedOrigins).split(/[\n,]/).map((s) => s.trim()).filter(Boolean));
-    errors.push(...originErrors);
+    problem("allowed-origins", ...originErrors);
     // Only this tenant's projects: the repository ignores any other id too.
     const own = new Set(R(res).projects.list().map((p) => p.id));
     const projectIds = [...new Set(([] as unknown[]).concat(req.body.projects ?? []).map((v) => Number(v)))].filter((id) => own.has(id));

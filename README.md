@@ -41,7 +41,7 @@ docker compose up --build
 ```
 
 1. The log prints a **one-time setup token**. Open `http://localhost:4000/acme/setup`, paste it and create the first admin. `acme` is the tenant that [`compose.yaml`](compose.yaml) creates; change `DEFAULT_TENANT_SLUG` there before the first start to pick your own.
-2. **Projects → New project**, then under **Settings & style**, add your app's address to **Allowed origins**, such as `http://localhost:3000`.
+2. **Projects → New project**, and publish a first update. Then under **Settings & style**, add your app's address to **Allowed origins**, such as `http://localhost:3000`.
 3. **Embed:** copy the snippet into your app's page. The widget appears there.
 
 This runs on localhost over plain http, to try it out. For a server with https, Keycloak sign-in and backups, see [Production](#production).

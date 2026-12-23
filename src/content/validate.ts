@@ -71,7 +71,7 @@ export function parseOrigins(lines: string[]): { origins: string[]; errors: stri
   const errors: string[] = [];
   for (const line of lines.slice(0, LIMITS.origins)) {
     const o = normalizeOrigin(line);
-    if (o) { if (!origins.includes(o)) origins.push(o); } else errors.push(`"${line.slice(0, 100)}" is not a valid origin (scheme://host[:port]).`);
+    if (o) { if (!origins.includes(o)) origins.push(o); } else errors.push(`"${line.slice(0, 100)}" is not a valid origin. Use an address without a path, such as https://app.example.com.`);
   }
   if (lines.length > LIMITS.origins) errors.push(`At most ${LIMITS.origins} allowed origins.`);
   return { origins, errors };

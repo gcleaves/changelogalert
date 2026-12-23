@@ -12,7 +12,7 @@ import type { Project } from "../repo/projects.js";
 import { html, trustedHtml, type SafeHtml } from "./html.js";
 import { BUILTIN_LABELS, builtinLabels, languageName } from "../content/i18n.js";
 import type { TranslationFields } from "../content/translations.js";
-import { csrfField, errorList, isoTime } from "./layout.js";
+import { csrfField, errorList, fieldAttrs, fieldError, isoTime, type FormError } from "./layout.js";
 import { tenantBase, tp } from "./paths.js";
 
 /* ---------------------------------------------------------------- auth -- */
@@ -150,9 +150,9 @@ export function projectsPage(o: { projects: ProjectListItem[]; csrf: string; err
       ? html`<div class="card empty first-run">
           <p><strong>No projects yet.</strong> A project is one changelog, usually one per app. To get it into your app:</p>
           <ol>
-            <li>Create a project with the form here.</li>
+            <li>Create a project with the form here, and write its first update.</li>
             <li>Under its <strong>Allowed origins</strong>, add your app's address, such as <code>https://app.example.com</code>.</li>
-            <li>Copy the snippet from its <strong>Embed</strong> tab into your app, then publish your first update.</li>
+            <li>Copy the snippet from its <strong>Embed</strong> tab into your app.</li>
           </ol>
         </div>`
       : html`<ul class="project-list">${o.projects.map((p) => html`
@@ -210,7 +210,42 @@ function statusBadge(e: Entry): SafeHtml {
   return html`<span class="badge live">Live</span>`;
 }
 
-export function entriesPage(o: { project: Project; entries: EntryWithStats[]; stats: { users: number; views: number }; csrf: string }): SafeHtml {
+/** How far a project is from showing updates in an app. */
+export interface SetupState { published: boolean; origins: boolean; seen: boolean; publicPage: boolean }
+
+/** Set up: someone has seen an update, or updates are read on the public page. */
+export const isSetUp = (s: SetupState): boolean => s.seen || (s.published && s.publicPage);
+
+/** The way from a new project to updates in an app, until it's set up. */
+function setupSteps(p: Project, s: SetupState): SafeHtml {
+  if (isSetUp(s)) return html``;
+  const base = `/projects/${p.id}`;
+  const step = (done: boolean, body: SafeHtml) => html`<li class="${done ? "done" : ""}">${body}${done ? html` <span class="step-done">Done</span>` : ""}</li>`;
+  return html`<section class="card first-run" aria-label="Getting started">
+  <h2>Getting started</h2>
+  <ol>
+    ${step(s.published, s.published
+      ? html`Publish your first update. <a href="${tp(`${base}/settings#preview`)}">See it in the live preview</a>`
+      : html`<a href="${tp(`${base}/entries/new`)}">Publish your first update</a>. Nobody sees it until the widget is in your app.`)}
+    ${step(s.origins, html`<a href="${tp(`${base}/settings#allowed-origins`)}">Add your app's address</a> under Allowed origins, so the widget may load there.`)}
+    ${step(false, html`<a href="${tp(`${base}/embed`)}">Copy the snippet</a> into your app. This list goes away once someone has seen an update.`)}
+  </ol>
+</section>`;
+}
+
+/** After "Published.", while the project isn't set up: the next step. */
+export function publishedNext(p: Project, s: SetupState): SafeHtml | undefined {
+  if (isSetUp(s)) return undefined;
+  const base = `/projects/${p.id}`;
+  return html`<a href="${tp(`${base}/settings#preview`)}">See it in the live preview</a>, or go on to the next step: <a href="${tp(s.origins ? `${base}/embed` : `${base}/settings#allowed-origins`)}">add it to your app</a>.`;
+}
+
+/** After saving the settings with an allowed origin, while the project isn't set up: the snippet. */
+export function savedNext(p: Project, s: SetupState): SafeHtml | undefined {
+  return isSetUp(s) || !s.origins ? undefined : html`Next: <a href="${tp(`/projects/${p.id}/embed`)}">copy the snippet into your app</a>.`;
+}
+
+export function entriesPage(o: { project: Project; entries: EntryWithStats[]; stats: { users: number; views: number }; setup: SetupState; csrf: string }): SafeHtml {
   const p = o.project;
   // Releases with drafts waiting, oldest first.
   const waiting = new Map<string, number>();
@@ -229,6 +264,7 @@ ${projectHead(p, "entries")}
     <a href="${tp(`/projects/${p.id}/entries/new`)}" class="button primary">New update</a>
   </div>
 </div>
+${setupSteps(p, o.setup)}
 ${waiting.size ? html`<section class="card stack releases" aria-label="Releases with drafts">
   <p class="muted small">Drafts waiting for their release. Publish them when the release is deployed; a deploy script can do it through the REST API.</p>
   <div class="row wrap">${[...waiting].map(([r, n]) => html`<form method="post" action="${tp(`/projects/${p.id}/releases/publish`)}"
@@ -237,7 +273,7 @@ ${waiting.size ? html`<section class="card stack releases" aria-label="Releases 
     <button type="submit" class="small">Publish <span class="mono">${r}</span> (${n} ${n === 1 ? "draft" : "drafts"})</button></form>`)}</div>
 </section>` : ""}
 ${o.entries.length === 0
-  ? html`<div class="card empty"><p>Nothing here yet. Write the first update your users will see.</p></div>`
+  ? "" // the steps above say what to do
   : html`<form method="post" action="${tp(`/projects/${p.id}/entries/bulk`)}" data-bulk>
   ${csrfField(o.csrf)}
   <div class="bulk-bar" role="group" aria-label="Selected updates">
@@ -502,7 +538,7 @@ const UNREAD_SIZE_LABELS: Record<Theme["unreadSize"], string> = { small: "Small"
 const UNREAD_RING_LABELS: Record<Theme["unreadRing"], string> = { show: "Shown", hide: "None" };
 const UNREAD_CORNER_LABELS: Record<Theme["unreadCorner"], string> = { "top-right": "Top right", "top-left": "Top left", "bottom-right": "Bottom right", "bottom-left": "Bottom left" };
 
-export function settingsPage(o: { project: Project; values: SettingsValues; errors?: string[]; csrf: string; publicBase: string }): SafeHtml {
+export function settingsPage(o: { project: Project; values: SettingsValues; errors?: FormError[]; csrf: string; publicBase: string }): SafeHtml {
   const p = o.project;
   const v = o.values;
   const color = (name: keyof Theme, label: string) =>
@@ -526,8 +562,8 @@ ${errorList(o.errors)}
   <section class="card stack">
     <h2>General</h2>
     <div class="row">
-      <label>Name <input name="name" required maxlength="80" value="${v.name}"></label>
-      <label>Slug <input name="slug" required maxlength="48" pattern="[a-z0-9][a-z0-9\\-]{1,47}" value="${v.slug}"></label>
+      <label>Name <input name="name" ${fieldAttrs(o.errors, "project-name")} required maxlength="80" value="${v.name}">${fieldError(o.errors, "project-name")}</label>
+      <label>Slug <input name="slug" ${fieldAttrs(o.errors, "project-slug")} required maxlength="48" pattern="[a-z0-9][a-z0-9\\-]{1,47}" value="${v.slug}">${fieldError(o.errors, "project-slug")}</label>
     </div>
   </section>
 
@@ -538,9 +574,10 @@ ${errorList(o.errors)}
       <label>Written in <input name="language" required maxlength="35" value="${v.language}" class="mono" list="cla-languages" autocomplete="off"></label>
       <div class="grow lang-field" data-lang-picker>
         <label for="cla-other-languages">Other languages</label>
-        <input id="cla-other-languages" name="languages" maxlength="400" value="${v.languages}" class="mono" list="cla-languages" placeholder="es, fr, pt-BR" autocomplete="off">
+        <input ${fieldAttrs(o.errors, "cla-other-languages")} name="languages" maxlength="400" value="${v.languages}" class="mono" list="cla-languages" placeholder="es, fr, pt-BR" autocomplete="off">
       </div>
     </div>
+    ${fieldError(o.errors, "cla-other-languages")}
     <small class="muted">Pick a language or type its tag, such as <code>es</code>, <code>fr</code> or <code>pt-BR</code>. The widget's texts come translated in ${Object.keys(BUILTIN_LABELS).map(languageName).map((n) => n.replace(/ \(.*\)$/, "")).join(", ")}; for other languages, fill them in under Text after saving.</small>
     <datalist id="cla-languages">${Object.keys(BUILTIN_LABELS).map((l) => html`<option value="${l}">${languageName(l)}</option>`)}</datalist>
   </section>
@@ -556,7 +593,7 @@ ${errorList(o.errors)}
   <section class="card stack" id="notifications">
     <h2>Notifications</h2>
     <label>Webhook URLs <small class="muted">One per line, up to 5. When an update goes live (published now, or at its scheduled time), each gets a message: Slack, Microsoft Teams (a Workflows webhook) and Discord URLs get one in their own format; any other https URL gets signed JSON. Updates marked “Don't show as new”, ones with an audience, imported ones and ones from before this was set up aren't sent.</small>
-      <textarea name="webhooks" rows="3" class="mono" spellcheck="false" placeholder="https://hooks.slack.com/services/…">${v.webhooks}</textarea></label>
+      <textarea name="webhooks" ${fieldAttrs(o.errors, "webhook-urls")} rows="3" class="mono" spellcheck="false" placeholder="https://hooks.slack.com/services/…">${v.webhooks}</textarea>${fieldError(o.errors, "webhook-urls")}</label>
     ${p.webhookStatus ? html`<div class="muted small">Last delivery ${isoTime(p.webhookStatus.at)}${p.webhookStatus.entryId ? "" : " (test)"}:
       <ul class="webhook-status">${p.webhookStatus.results.map((r) => html`<li class="${r.ok ? "ok" : "failed"}">${r.host}: ${r.ok ? "delivered" : "failed"} (${r.detail})</li>`)}</ul></div>` : ""}
   </section>
@@ -564,7 +601,7 @@ ${errorList(o.errors)}
   <section class="card stack" id="security">
     <h2>Security</h2>
     <label>Allowed origins <small class="muted">One per line, e.g. <code>https://app.example.com</code> or <code>https://*.example.com</code>. Browsers on other sites are refused.</small>
-      <textarea name="allowedOrigins" rows="3" class="mono" spellcheck="false">${v.allowedOrigins}</textarea></label>
+      <textarea name="allowedOrigins" ${fieldAttrs(o.errors, "allowed-origins")} rows="3" class="mono" spellcheck="false" placeholder="https://app.example.com">${v.allowedOrigins}</textarea>${fieldError(o.errors, "allowed-origins")}</label>
     <label class="check"><input type="checkbox" name="requireIdentity" value="1" ${v.requireIdentity ? trustedHtml("checked") : ""}>
       <span>Require identity verification <small class="muted">Only signed-in users with a server-generated user hash can load the widget, and nobody can read or change another user's seen state. User attributes must be signed too, so nobody can edit their way into an update's audience. Recommended for apps with logins. See the Embed tab.</small></span></label>
   </section>
@@ -616,8 +653,9 @@ ${errorList(o.errors)}
   <section class="card stack">
     <h2>Custom CSS</h2>
     <p class="muted small">Applied inside the widget's shadow root, so it can't leak into or be affected by your app's styles. Target the <code>.cla-*</code> classes, or override variables on <code>.cla-root</code> (e.g. <code>.cla-root { --cla-accent: #e11d48 }</code>). <code>url()</code>, <code>@import</code> and <code>@font-face</code> are refused so a stylesheet can't load third-party resources.</p>
-    <textarea name="customCss" rows="12" class="mono" spellcheck="false" data-css-editor
+    <textarea name="customCss" ${fieldAttrs(o.errors, "custom-css")} aria-label="Custom CSS" rows="12" class="mono" spellcheck="false" data-css-editor
       placeholder=".cla-panel { box-shadow: none; border: 2px solid var(--cla-accent); }">${v.customCss}</textarea>
+    ${fieldError(o.errors, "custom-css")}
     <div class="errors" data-css-errors hidden></div>
   </section>
 
@@ -645,7 +683,7 @@ ${errorList(o.errors)}
   <div class="sticky-actions"><button type="submit" class="primary">Save settings</button></div>
 </form>
 
-<aside class="preview-pane">
+<aside class="preview-pane" id="preview">
   <div class="card stack">
     <div class="preview-head"><h2>Live preview</h2>
       <select data-preview-variant aria-label="Preview variant">
@@ -708,7 +746,7 @@ ${p.webhooks.length ? html`<section class="card stack keys">
 export function embedPage(o: { project: Project; publicUrl: string }): SafeHtml {
   const p = o.project;
   return html`${projectHead(p, "embed")}${embedSnippets({
-    key: p.publicKey, allowedOrigins: p.allowedOrigins, settingsHref: `/projects/${p.id}/settings`, publicUrl: o.publicUrl, kind: "project",
+    key: p.publicKey, allowedOrigins: p.allowedOrigins, settingsHref: `/projects/${p.id}/settings#allowed-origins`, publicUrl: o.publicUrl, kind: "project",
   })}`;
 }
 

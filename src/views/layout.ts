@@ -17,7 +17,7 @@ const skipped = (skip: number, why: string) => (skip ? ` ${skip} skipped: ${why}
 const FLASH: Record<string, string | ((c: FlashCounts) => string)> = {
   saved: "Changes saved.",
   created: "Created.",
-  "project-created": "Project created. Next: add your app's address under Allowed origins and save, then copy the snippet from the Embed tab.",
+  "project-created": "Project created.",
   deleted: "Deleted.",
   published: "Published.",
   scheduled: "Scheduled.",
@@ -60,6 +60,8 @@ export interface LayoutOptions {
   csrf: string;
   flash?: string;
   flashCounts?: FlashCounts;
+  /** What to do next, after the flash message. */
+  flashNext?: SafeHtml;
   body: SafeHtml;
   /** Extra scripts (same-origin paths only). */
   scripts?: string[];
@@ -116,16 +118,33 @@ ${o.admin
   : ""}
 <main class="${o.narrow ? "narrow" : ""}">
 ${o.notice ? html`<div class="notice" role="status">${o.notice}</div>` : ""}
-${flash ? html`<div class="flash" role="status">${flash}</div>` : ""}
+${flash ? html`<div class="flash" role="status">${flash}${o.flashNext ? html` ${o.flashNext}` : ""}</div>` : ""}
 ${o.body}
 </main>
 </body>
 </html>`.value;
 }
 
-export function errorList(errors: string[] | undefined): SafeHtml {
+/** A problem with a form; `field` is the id of the input it's about, if it's about one. */
+export interface FormError { message: string; field?: string }
+
+/** Every problem, above the form. Those about a field link to it, where fieldError() repeats them. */
+export function errorList(errors: (string | FormError)[] | undefined): SafeHtml {
   if (!errors || errors.length === 0) return html``;
-  return html`<div class="errors" role="alert"><ul>${errors.map((e) => html`<li>${e}</li>`)}</ul></div>`;
+  return html`<div class="errors" role="alert"><ul>${errors.map((e) => typeof e === "string" ? html`<li>${e}</li>`
+    : html`<li>${e.field ? html`<a href="#${e.field}">${e.message}</a>` : e.message}</li>`)}</ul></div>`;
+}
+
+/** The problems with one field, to put right under it. */
+export function fieldError(errors: FormError[] | undefined, field: string): SafeHtml {
+  const own = (errors ?? []).filter((e) => e.field === field);
+  return own.length ? html`<span class="field-error" id="${field}-error">${own.map((e) => html`<span>${e.message}</span>`)}</span>` : html``;
+}
+
+/** A field's id, and when it has a problem its marking; the first one with a problem gets the focus, which scrolls to it. */
+export function fieldAttrs(errors: FormError[] | undefined, field: string): SafeHtml {
+  const first = errors?.find((e) => e.field)?.field;
+  return html`id="${field}"${errors?.some((e) => e.field === field) ? html` aria-invalid="true" aria-describedby="${field}-error"` : ""}${first === field ? html` autofocus` : ""}`;
 }
 
 export function csrfField(token: string): SafeHtml {
