@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
 import { csrfFrom, formCsrfFrom, loggedIn, makeEntry, makeProject, ORIGIN, PASSWORD, testApp } from "./helpers.js";
+import { parseOrigins } from "../src/content/validate.js";
 import { hashPassword } from "../src/security/passwords.js";
 
 test("dashboard requires a session", async () => {
@@ -124,6 +125,13 @@ test("settings: invalid origins, theme values and CSS are refused; valid ones sa
   assert.equal(bad.status, 400);
   assert.match(bad.text, /not a valid origin/);
   assert.match(bad.text, /Custom CSS/);
+  // Each problem is under its field too; the first field with one gets the focus.
+  assert.match(bad.text, /<a href="#allowed-origins">/);
+  assert.match(bad.text, /<textarea name="allowedOrigins" id="allowed-origins" aria-invalid="true" aria-describedby="allowed-origins-error" autofocus/);
+  assert.match(bad.text, /<\/textarea><span class="field-error" id="allowed-origins-error"><span>&quot;javascript:alert\(1\)&quot; is not a valid origin/);
+  assert.match(bad.text, /<textarea name="customCss" id="custom-css" aria-invalid="true" aria-describedby="custom-css-error" aria-label/);
+  assert.equal(bad.text.match(/ autofocus/g)?.length, 1);
+  assert.match(bad.text, /name="slug" id="project-slug" required/);
   const good = await agent.post(`/org/projects/${p.id}/settings`).type("form").set("Origin", ORIGIN).send({
     ...base, allowedOrigins: "https://app.example.com/\nhttp://localhost:5173", "theme.accentColor": "#ff0066", customCss: ".cla-title{letter-spacing:.02em}", requireIdentity: "1",
   });
@@ -563,4 +571,14 @@ test("the landing page shows our own changelog to anonymous visitors", async () 
   t.repos.projects.update(id, { ...p, publicPage: true });
   home = await request(t.app).get("/");
   assert.match(home.text, new RegExp(`<a class="changelog-link" href="${ORIGIN}/org/changelog/changelog-alert">Changelog</a>`));
+});
+
+test("allowed origins: a missing scheme is filled in; anything else unclear is refused", () => {
+  const { origins, errors } = parseOrigins(["app.example.com", "*.example.com", "APP.example.com:8443/", "localhost:3000", "127.0.0.1", "http://plain.example.com"]);
+  assert.deepEqual(origins, ["https://app.example.com", "https://*.example.com", "https://app.example.com:8443", "http://localhost:3000", "http://127.0.0.1", "http://plain.example.com"]);
+  assert.deepEqual(errors, []);
+  for (const bad of ["app", "app.example.com/login", "https://app.example.com/login", "javascript:alert(1)", "user@example.com", "*", "https://*", "app.example.com:port"]) {
+    assert.deepEqual(parseOrigins([bad]).origins, [], bad);
+    assert.match(parseOrigins([bad]).errors[0]!, /not a valid origin/, bad);
+  }
 });

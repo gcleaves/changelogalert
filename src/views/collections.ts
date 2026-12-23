@@ -1,7 +1,7 @@
 import type { Collection } from "../repo/collections.js";
 import type { Project } from "../repo/projects.js";
 import { html, trustedHtml, type SafeHtml } from "./html.js";
-import { csrfField, errorList } from "./layout.js";
+import { csrfField, errorList, fieldAttrs, fieldError, type FormError } from "./layout.js";
 import { embedSnippets } from "./pages.js";
 import { tp } from "./paths.js";
 
@@ -45,7 +45,7 @@ export function collectionsPage(o: { collections: Collection[]; projects: Projec
 }
 
 export function collectionPage(o: {
-  collection: Collection; projects: Project[]; values: CollectionValues; errors?: string[]; csrf: string;
+  collection: Collection; projects: Project[]; values: CollectionValues; errors?: FormError[]; csrf: string;
   publicUrl: string; publicBase: string;
 }): SafeHtml {
   const c = o.collection;
@@ -59,8 +59,8 @@ ${errorList(o.errors)}
   <section class="card stack">
     <h2>General</h2>
     <div class="row">
-      <label>Name <input name="name" required maxlength="80" value="${v.name}"></label>
-      <label>Slug <input name="slug" required maxlength="48" pattern="[a-z0-9][a-z0-9\\-]{1,47}" value="${v.slug}"></label>
+      <label>Name <input name="name" ${fieldAttrs(o.errors, "collection-name")} required maxlength="80" value="${v.name}">${fieldError(o.errors, "collection-name")}</label>
+      <label>Slug <input name="slug" ${fieldAttrs(o.errors, "collection-slug")} required maxlength="48" pattern="[a-z0-9][a-z0-9\\-]{1,47}" value="${v.slug}">${fieldError(o.errors, "collection-slug")}</label>
     </div>
   </section>
 
@@ -89,7 +89,7 @@ ${errorList(o.errors)}
   <section class="card stack" id="security">
     <h2>Security</h2>
     <label>Allowed origins <small class="muted">One per line, e.g. <code>https://app.example.com</code> or <code>https://*.example.com</code>. Browsers on other sites are refused.</small>
-      <textarea name="allowedOrigins" rows="3" class="mono" spellcheck="false">${v.allowedOrigins}</textarea></label>
+      <textarea name="allowedOrigins" ${fieldAttrs(o.errors, "allowed-origins")} rows="3" class="mono" spellcheck="false" placeholder="https://app.example.com">${v.allowedOrigins}</textarea>${fieldError(o.errors, "allowed-origins")}</label>
     <label class="check"><input type="checkbox" name="requireIdentity" value="1" ${v.requireIdentity ? trustedHtml("checked") : ""}>
       <span>Require identity verification <small class="muted">Only users with a user hash made with this collection's identity secret can load the widget, and their attributes must be signed too. The projects' own settings don't apply to the collection's widget.</small></span></label>
   </section>
@@ -114,7 +114,7 @@ ${errorList(o.errors)}
 </section>
 
 <h2 id="embed">Embed</h2>
-${embedSnippets({ key: c.publicKey, allowedOrigins: c.allowedOrigins, settingsHref: `/collections/${c.id}#security`, publicUrl: o.publicUrl, kind: "collection" })}
+${embedSnippets({ key: c.publicKey, allowedOrigins: c.allowedOrigins, settingsHref: `/collections/${c.id}#allowed-origins`, publicUrl: o.publicUrl, kind: "collection" })}
 
 <form method="post" action="${tp(`/collections/${c.id}/delete`)}" class="danger-zone row" data-confirm="Delete this collection? Its widget stops working; the projects and their updates stay.">
   ${csrfField(o.csrf)}

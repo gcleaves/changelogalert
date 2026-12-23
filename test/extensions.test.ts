@@ -305,7 +305,7 @@ test("public page footer links: shown on list and update pages, only https: and 
   assert.doesNotMatch((await request(plain.app).get(`/org/changelog/${q.slug}`)).text, /<footer/);
 });
 
-test("first run: an empty workspace shows the steps, and a new project's settings say what's next", async () => {
+test("first run: an empty workspace shows the steps, and a new project lists what's next until someone has seen an update", async () => {
   const t = testApp();
   const { agent, csrf } = await loggedIn(t);
   for (const p of t.repos.projects.list()) t.repos.projects.delete(p.id);
@@ -314,9 +314,33 @@ test("first run: an empty workspace shows the steps, and a new project's setting
   assert.match(empty.text, /Allowed origins<\/strong>/);
   const created = await agent.post("/org/projects").type("form").set("Origin", ORIGIN).send({ _csrf: csrf, name: "First", slug: "first" });
   assert.equal(created.status, 303);
-  assert.match(created.headers.location!, /\/settings\?ok=project-created$/);
-  const settings = await agent.get(created.headers.location!);
-  assert.match(settings.text, /Project created\. Next: add your app&#39;s address under Allowed origins/);
+  assert.match(created.headers.location!, /\/projects\/\d+\?ok=project-created$/);
+  const home = created.headers.location!.split("?")[0]!;
+  const fresh = await agent.get(created.headers.location!);
+  assert.match(fresh.text, /Project created\./);
+  assert.match(fresh.text, /Getting started/);
+  assert.match(fresh.text, new RegExp(`href="${home}/entries/new">Publish your first update</a>`));
+  assert.match(fresh.text, new RegExp(`href="${home}/settings#allowed-origins"`));
+  assert.doesNotMatch(fresh.text, /class="step-done"/);
+
+  // Publishing says what's next: the allowed origins, then the snippet.
+  const publish = (title: string) => agent.post(`${home}/entries`).type("form").set("Origin", ORIGIN).send({ _csrf: csrf, title, summary: "", body_md: "", category: "new", action: "publish" });
+  const one = await publish("One");
+  const notice = async (url: string) => /<div class="flash" role="status">(.*?)<\/div>/s.exec((await agent.get(url)).text)![1]!;
+  assert.match(await notice(one.headers.location!), new RegExp(`^Published\\. .*settings#preview.*settings#allowed-origins">add it to your app</a>`));
+  const p = t.repos.projects.list().find((x) => x.slug === "first")!;
+  t.repos.projects.update(p.id, { ...p, allowedOrigins: ["https://app.example.com"] });
+  assert.match(await notice(one.headers.location!), new RegExp(`${home}/embed">add it to your app</a>`));
+  assert.match(await notice(`${home}/settings?ok=saved`), new RegExp(`^Changes saved\\. Next: <a href="${home}/embed">`));
+  assert.equal((await agent.get(home)).text.match(/class="step-done"/g)?.length, 2);
+
+  // Once someone has seen an update, the steps and the hint are gone.
+  const seen = await request(t.app).post(`/api/v1/widget/${p.publicKey}/views`).set("Origin", "https://app.example.com")
+    .send({ anonymousId: "a".repeat(20), ids: [Number(/entries\/(\d+)/.exec(one.headers.location!)![1])], kind: "seen" });
+  assert.ok(seen.status < 300, `${seen.status} ${seen.text}`);
+  assert.doesNotMatch((await agent.get(home)).text, /Getting started/);
+  assert.equal(await notice(one.headers.location!), "Published.");
+  assert.equal(await notice(`${home}/settings?ok=saved`), "Changes saved.");
 });
 
 test("extensions: additions to the built-in landing page, with unsafe links dropped", async () => {

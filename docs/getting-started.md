@@ -12,15 +12,26 @@ A project is one changelog, usually one per app. Each has its own updates, look 
 
 **Projects → New project.** Give it a name; the slug (used in its public page's address) is filled in for you. **Create project.**
 
-The project has three tabs: **Changelog** (your updates), **Settings & style** and **Embed**.
+The project has three tabs: **Changelog** (your updates), **Settings & style** and **Embed**. Until someone has seen an update, **Changelog** lists the steps that are left.
 
-## 2. Allow your app's address
+## 2. Publish your first update
+
+**Changelog → New update:**
+- **Title:** what changed, in a few words.
+- **Summary:** one or two sentences, shown in the alert. Plain text.
+- **Category:** New, Improved, Fixed or Announcement.
+- **Description:** the details, in Markdown, shown when someone expands the update. Optional.
+- **Publish.** Or **Save draft** to finish later, or give it a future publish date to schedule it.
+
+To see it as your users will, open **Settings & style**: the live preview shows your published updates in each kind of widget. Nobody else sees them until the widget is in your app.
+
+## 3. Allow your app's address
 
 The widget only loads on sites you allow, so nothing appears until you do this.
 
-**Settings & style → Security → Allowed origins:** add your app's address, one per line, with `https://` and without a path: `https://app.example.com`. Add `http://localhost:3000` too if you want to try it while developing, or `https://*.example.com` for every subdomain. **Save.**
+**Settings & style → Security → Allowed origins:** add your app's address, one per line and without a path: `https://app.example.com`. Add `http://localhost:3000` too if you want to try it while developing, or `https://*.example.com` for every subdomain. **Save.**
 
-## 3. Put the widget in your app
+## 4. Put the widget in your app
 
 **Embed** has a ready snippet for each kind of widget, with your server and project key filled in. Choose one:
 
@@ -37,16 +48,7 @@ The project key in the snippet (`pk_…`) is public: it's meant to be in your pa
 
 If your app sends a Content-Security-Policy, add the widget's server to it: see [Your CSP](../README.md#your-csp).
 
-## 4. Publish your first update
-
-**Changelog → New update:**
-- **Title:** what changed, in a few words.
-- **Summary:** one or two sentences, shown in the alert. Plain text.
-- **Category:** New, Improved, Fixed or Announcement.
-- **Description:** the details, in Markdown, shown when someone expands the update. Optional.
-- **Publish.** Or **Save draft** to finish later, or give it a future publish date to schedule it.
-
-Reload your app: the widget shows the update as unread. Open it, and it counts as seen. The update's page in the dashboard shows how many people have seen it, opened it and clicked its button.
+The widget shows your update as unread. Open it, and it counts as seen. The update's page in the dashboard shows how many people have seen it, opened it and clicked its button.
 
 Open widgets check for new updates every five minutes and when the tab comes back into focus, so your users see new updates without reloading.
 

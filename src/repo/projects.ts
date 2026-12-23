@@ -151,15 +151,20 @@ export class PublicProjectRepo {
 
 /**
  * Normalises one allowed-origin line. Accepts `https://app.example.com`,
- * `http://localhost:3000`, or a subdomain wildcard `https://*.example.com`.
+ * `http://localhost:3000`, or a subdomain wildcard `https://*.example.com`;
+ * without a scheme, https is meant (http for localhost).
  */
 export function normalizeOrigin(input: string): string | null {
-  const s = input.trim().replace(/\/+$/, "");
+  let s = input.trim().replace(/\/+$/, "");
+  // An address typed without its scheme: https, or http on this computer.
+  if (/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(s)) s = `http://${s}`;
+  else if (/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?$/i.test(s)) s = `https://${s}`;
   const wild = /^(https?):\/\/\*\.([a-z0-9-]+(\.[a-z0-9-]+)+)(:\d{1,5})?$/i.exec(s);
   if (wild) return `${wild[1]!.toLowerCase()}://*.${wild[2]!.toLowerCase()}${wild[4] ?? ""}`;
   try {
     const u = new URL(s);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.hostname.includes("*")) return null; // only the wildcard above matches anything
     if (u.username || u.password || (u.pathname !== "/" && u.pathname !== "") || u.search || u.hash) return null;
     return u.origin;
   } catch {
