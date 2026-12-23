@@ -193,6 +193,7 @@ a.button.primary:hover { color: #fff; }
 .row-actions.start { justify-content: flex-start; }
 .toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .import-form { max-width: 640px; }
+.import-form + .import-form { margin-top: 16px; }
 
 /* Sign-in settings */
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }

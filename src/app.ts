@@ -26,6 +26,7 @@ import { createNotifier } from "./notify/webhooks.js";
 import { createAuth } from "./security/auth.js";
 import { TRUSTED_PROXIES } from "./security/clientIp.js";
 import { createMcpAuth } from "./security/mcpAuth.js";
+import { FEED_MAX_BYTES, FEED_TIMEOUT_MS } from "./content/feedImport.js";
 import { createGuardedFetch } from "./security/guardedFetch.js";
 import { createOidc } from "./security/oidc.js";
 import { createSecretBox } from "./security/secretBox.js";
@@ -52,11 +53,11 @@ const rpcMoved = (res: Response, url: string) =>
 
 /**
  * `mailer` replaces the SMTP mailer built from the config (tests pass a fake, or null for none).
- * `webhookFetch` replaces the guarded fetch for publish notifications (tests).
+ * `webhookFetch` and `feedFetch` replace the guarded fetch for publish notifications and feed imports (tests).
  * `notifyEveryMs: 0` turns the periodic sweep off (tests run it by hand).
  * `extensions` adds plan limits, pages and routes on top (extensions.ts); none by default.
  */
-export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | null; webhookFetch?: typeof fetch; notifyEveryMs?: number; extensions?: Extensions } = {}) {
+export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | null; webhookFetch?: typeof fetch; feedFetch?: typeof fetch; notifyEveryMs?: number; extensions?: Extensions } = {}) {
   const ext = opts.extensions ?? {};
   const tenants = new TenantRepo(db);
   if (tenants.count() === 0) {
@@ -275,6 +276,7 @@ export function createApp(config: AppConfig, db: DB, opts: { mailer?: Mailer | n
     sessions, feed, apiTokens, auth, publicUrl: config.publicUrl, setup, signIn, allowPrivateIssuers: config.tenantOidcAllowPrivate,
     whatsNewProject, mcp: { apiTokens: config.mcp.apiTokens, oauth: !!mcpOauth }, outbox, prefix: prefixOf, notifier,
     widgetPlan, dashboard: ext.dashboard,
+    feedFetch: opts.feedFetch ?? createGuardedFetch({ allowPrivate: config.tenantOidcAllowPrivate, maxBytes: FEED_MAX_BYTES, timeoutMs: FEED_TIMEOUT_MS }),
   }));
 
   if (single) {
