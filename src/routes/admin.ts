@@ -20,7 +20,8 @@ import { assetUrl } from "../assets.js";
 import { entryProblems, extraProblems, MAX_EXTERNAL_REF, NameSchema, parseOrigins, parseWebhooks, RELEASE_RE, RELEASE_RULE, SlugSchema } from "../content/validate.js";
 import { audienceJson, audienceText, parseAudienceText, readAudience } from "../content/audience.js";
 import type { Notifier } from "../notify/webhooks.js";
-import { exportFile, exportFileName, MAX_IMPORT_BYTES, parseImport } from "../content/exchange.js";
+import { exportFile, exportFileName, MAX_IMPORT_BYTES, parseImport, type ImportedUpdate } from "../content/exchange.js";
+import { FeedError, fetchFeed, feedUrl, parseFeed } from "../content/feedImport.js";
 import { dummyPasswordHash, hashPassword, MIN_PASSWORD_LENGTH, verifyPassword } from "../security/passwords.js";
 import { ipBucket, RateLimiter, rateLimit } from "../security/rateLimit.js";
 import { safeEqual } from "../security/tokens.js";
@@ -70,6 +71,8 @@ interface Deps {
   notifier: Notifier;
   /** What the tenant's plan changes in the widget, for the settings preview. */
   widgetPlan: WidgetPlanFor;
+  /** For feeds at addresses admins give: the guarded fetch, with room for a whole changelog. */
+  feedFetch: typeof fetch;
   /** Extra dashboard pages and links (extensions.ts). */
   dashboard?: Extensions["dashboard"];
 }
@@ -131,6 +134,7 @@ export function adminRoutes(d: Deps): Router {
   const loginIpLimiter = new RateLimiter(20, 15 * 60_000);
   const loginEmailLimiter = new RateLimiter(5, 15 * 60_000);
   const writeLimiter = new RateLimiter(300, 60_000);
+  const feedLimiter = new RateLimiter(20, 15 * 60_000);
 
   // Room for an update's translations and a project's texts in up to MAX_LANGUAGES languages.
   r.use(express.urlencoded({ extended: false, limit: "1mb", parameterLimit: 1000 }));
@@ -160,7 +164,7 @@ export function adminRoutes(d: Deps): Router {
     const count = (v: unknown) => (typeof v === "string" && /^\d{1,5}$/.test(v) ? Number(v) : 0);
     res.status(opts.status ?? 200).type("html").send(
       layout({
-        title, csrf: auth.csrfToken(req, res), flash, flashCounts: { n: count(req.query.n), skip: count(req.query.skip) }, flashNext: opts.flashNext, body, scripts: opts.scripts, narrow: opts.narrow, privateUrl: opts.privateUrl,
+        title, csrf: auth.csrfToken(req, res), flash, flashCounts: { n: count(req.query.n), skip: count(req.query.skip), left: count(req.query.left) }, flashNext: opts.flashNext, body, scripts: opts.scripts, narrow: opts.narrow, privateUrl: opts.privateUrl,
         nav: res.locals.admin ? d.dashboard?.nav?.(R(res).tenant) : undefined,
         notice: res.locals.admin ? d.dashboard?.notice?.(R(res).tenant) : undefined,
         // A page holding someone's invite link doesn't show whoever else is signed in on this browser.
@@ -734,20 +738,51 @@ export function adminRoutes(d: Deps): Router {
     }
     if (errors.length) return void res.status(400).json({ errors: errors.slice(0, 20), more: Math.max(0, errors.length - 20) });
     const asDrafts = req.body?.as_drafts !== false;
-    const skipDuplicates = req.body?.skip_duplicates !== false;
+    const { imported, skipped } = addImported(req, res, p, updates, { asDrafts, skipDuplicates: req.body?.skip_duplicates !== false });
+    res.json({ imported, skipped, redirect: tp(`/projects/${p.id}?ok=${asDrafts ? "imported-drafts" : "imported"}&n=${imported}&skip=${skipped}`) });
+  });
+
+  /** Stores imported updates, leaving out those already in the project: same title and date, or (from a feed) the same post. */
+  const addImported = (req: Request, res: Response, p: Project, updates: ImportedUpdate[], o: { asDrafts: boolean; skipDuplicates: boolean; feed?: string }) => {
+    const { asDrafts, skipDuplicates } = o;
     const key = (e: { title: string; published_at: number | null }) => `${e.title}\u0000${e.published_at ?? ""}`;
-    const seen = new Set(R(res).entries.listForAdmin(p.id).map(key));
+    const existing = R(res).entries.listForAdmin(p.id);
+    const seen = new Set(existing.map(key));
+    const refs = new Set(o.feed ? existing.flatMap((e) => e.external_ref ?? []) : []);
     const now = Date.now();
     let skipped = 0;
     const toAdd = updates.flatMap((u) => {
-      if (skipDuplicates && seen.has(key(u))) { skipped++; return []; }
+      if (skipDuplicates && (seen.has(key(u)) || (u.external_ref && refs.has(u.external_ref)))) { skipped++; return []; }
       seen.add(key(u));
       const status = asDrafts ? "draft" : u.status;
       return [{ ...u, status, published_at: status === "published" ? (u.published_at ?? now) : u.published_at, body_html: renderMarkdown(u.body_md) }];
     });
     const imported = R(res).entries.importMany(p.id, me(res).id, toAdd);
-    audit(req, res, "entries.imported", { project: p.id, count: imported, skipped, as_drafts: asDrafts });
-    res.json({ imported, skipped, redirect: tp(`/projects/${p.id}?ok=${asDrafts ? "imported-drafts" : "imported"}&n=${imported}&skip=${skipped}`) });
+    audit(req, res, "entries.imported", { project: p.id, count: imported, skipped, as_drafts: asDrafts, ...(o.feed ? { feed: o.feed } : {}) });
+    return { imported, skipped };
+  };
+
+  /** Posts from another changelog's RSS or Atom feed, always as drafts. */
+  r.post("/projects/:id/import/feed", async (req, res) => {
+    const p = loadProject(req, res);
+    if (!p) return;
+    const typed = str(req.body.url).trim().slice(0, 2000);
+    const quiet = req.body.quiet === "1";
+    const refuse = (message: string, status = 400) => render(req, res, `Import into ${p.name}`, pages.importPage({
+      project: p, csrf: auth.csrfToken(req, res), feed: { url: typed, quiet }, errors: [{ field: "feed-url", message }],
+    }), { status });
+    const url = feedUrl(typed, d.allowPrivateIssuers);
+    if (!url) return refuse("Enter the address of your changelog or its feed, such as https://headwayapp.co/your-changelog.");
+    if (!feedLimiter.hit(String(R(res).tenant.id))) return refuse("That's a lot of imports in a short time. Try again in 15 minutes.", 429);
+    try {
+      const feed = await fetchFeed(url, d.feedFetch, d.allowPrivateIssuers);
+      const { updates, left } = parseFeed(feed.xml, feed.url, { quiet });
+      const { imported, skipped } = addImported(req, res, p, updates, { asDrafts: true, skipDuplicates: true, feed: new URL(feed.url).host });
+      res.redirect(303, tp(`/projects/${p.id}?ok=imported-feed&n=${imported}&skip=${skipped}&left=${left}`));
+    } catch (err) {
+      if (!(err instanceof FeedError)) throw err;
+      refuse(err.message);
+    }
   });
 
   /**

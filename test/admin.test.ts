@@ -480,7 +480,7 @@ test("import: an export goes into another project as drafts; duplicates skipped;
   makeEntry(t, from.id, { title: "Old news", published_at: Date.parse("2026-01-02T03:04:05Z") });
   const file = JSON.parse((await agent.get(`/org/projects/${from.id}/export`)).text);
   file.updates.push({ title: "Sneaky", body_markdown: "<script>alert(1)</script> **bold**", body_html: "<script>alert(2)</script>", status: "published", published_at: null });
-  assert.match((await agent.get(`/org/projects/${to.id}/import`)).text, /Import updates/);
+  assert.match((await agent.get(`/org/projects/${to.id}/import`)).text, /From another changelog[\s\S]*From a Changelog Alert export/);
   const send = (body: object) => agent.post(`/org/projects/${to.id}/import`).set("Origin", ORIGIN).set("X-CSRF-Token", csrf).send(body);
 
   let res = await send({ file, as_drafts: true, skip_duplicates: true });

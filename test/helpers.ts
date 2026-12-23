@@ -11,7 +11,7 @@ export const ORIGIN = "http://localhost:4000";
 export const TENANT = "org";
 
 /** The periodic notification sweep is off: tests run `notifier.runOnce()` themselves. */
-export function testApp(env: Record<string, string> = {}, opts: { mailer?: Mailer | null; webhookFetch?: typeof fetch; extensions?: Extensions } = {}) {
+export function testApp(env: Record<string, string> = {}, opts: { mailer?: Mailer | null; webhookFetch?: typeof fetch; feedFetch?: typeof fetch; extensions?: Extensions } = {}) {
   const config = { ...loadConfig({ PUBLIC_URL: ORIGIN, DATABASE_PATH: ":memory:", DEFAULT_TENANT_SLUG: TENANT, ...env } as NodeJS.ProcessEnv) };
   const db = openDatabase(":memory:", { defaultTenant: config.defaultTenant ?? undefined });
   const ctx = createApp(config, db, { notifyEveryMs: 0, ...opts });

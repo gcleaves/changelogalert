@@ -226,7 +226,7 @@ function setupSteps(p: Project, s: SetupState): SafeHtml {
   <ol>
     ${step(s.published, s.published
       ? html`Publish your first update. <a href="${tp(`${base}/settings#preview`)}">See it in the live preview</a>`
-      : html`<a href="${tp(`${base}/entries/new`)}">Publish your first update</a>. Nobody sees it until the widget is in your app.`)}
+      : html`<a href="${tp(`${base}/entries/new`)}">Publish your first update</a>, or <a href="${tp(`${base}/import`)}">import past ones</a>. Nobody sees them until the widget is in your app.`)}
     ${step(s.origins, html`<a href="${tp(`${base}/settings#allowed-origins`)}">Add your app's address</a> under Allowed origins, so the widget may load there.`)}
     ${step(false, html`<a href="${tp(`${base}/embed`)}">Copy the snippet</a> into your app. This list goes away once someone has seen an update.`)}
   </ol>
@@ -311,14 +311,27 @@ ${o.entries.length === 0
 </form>`}`;
 }
 
-export function importPage(o: { project: Project; csrf: string }): SafeHtml {
+export function importPage(o: { project: Project; csrf: string; feed?: { url: string; quiet: boolean }; errors?: FormError[] }): SafeHtml {
   const p = o.project;
   return html`
 ${projectHead(p, "entries")}
+<form method="post" action="${tp(`/projects/${p.id}/import/feed`)}" class="card stack import-form">
+  ${csrfField(o.csrf)}
+  <h2>From another changelog</h2>
+  <p class="muted small">Moving from Headway, WordPress, GitHub releases or another tool? Give the address of your changelog or its RSS or Atom feed. Its posts become drafts here, with their text, links and dates. A feed often holds only the latest posts.</p>
+  <label>Changelog or feed address <input name="url" ${fieldAttrs(o.errors, "feed-url")} required maxlength="2000" inputmode="url" autocomplete="off" spellcheck="false" class="mono" placeholder="https://headwayapp.co/your-changelog" value="${o.feed?.url ?? ""}">${fieldError(o.errors, "feed-url")}</label>
+  <label class="check"><input type="checkbox" name="quiet" value="1" ${o.feed?.quiet ?? true ? trustedHtml("checked") : ""}>
+    <span>Don't show them as new <small class="muted">Recommended for past posts: once published they're listed at their dates, but don't count as unread, pop up or notify your webhooks.</small></span></label>
+  <p class="muted small">Posts already imported are skipped. Images keep loading from where they are now, so replace any you need before you close the old account.</p>
+  <div class="row-actions start">
+    <button type="submit" class="primary">Import as drafts</button>
+    <a href="${tp(`/projects/${p.id}`)}" class="button">Cancel</a>
+  </div>
+</form>
 <form method="post" action="${tp(`/projects/${p.id}/import`)}" class="card stack import-form" data-import
   data-back="${tp(`/projects/${p.id}`)}">
   ${csrfField(o.csrf)}
-  <h2>Import updates</h2>
+  <h2>From a Changelog Alert export</h2>
   <p class="muted small">Choose a file made with <strong>Export</strong> on a Changelog page: from this project, another project, or another Changelog Alert server. It holds each update's text, category, status and date; read statistics aren't exported or imported.</p>
   <label>Export file <input type="file" accept=".json,application/json" required data-import-file></label>
   <p class="muted small" data-import-summary aria-live="polite"></p>

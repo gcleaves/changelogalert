@@ -5,7 +5,7 @@ import { tenantBase, tp } from "./paths.js";
 import { iconLinks } from "./head.js";
 
 /** Counts a flash message can show (whole numbers from the URL). */
-export interface FlashCounts { n: number; skip: number }
+export interface FlashCounts { n: number; skip: number; left: number }
 
 const updates = (n: number) => `${n} ${n === 1 ? "update" : "updates"}`;
 const skipped = (skip: number, why: string) => (skip ? ` ${skip} skipped: ${why}.` : "");
@@ -36,6 +36,7 @@ const FLASH: Record<string, string | ((c: FlashCounts) => string)> = {
   "bulk-quiet": (c) => `${updates(c.n)} won't show as new.${skipped(c.skip, "already not shown as new")}`,
   imported: (c) => `${updates(c.n)} imported.${skipped(c.skip, "already in this project")}`,
   "imported-drafts": (c) => `${updates(c.n)} imported as drafts.${skipped(c.skip, "already in this project")}`,
+  "imported-feed": (c) => `${updates(c.n)} imported as drafts.${skipped(c.skip, "already in this project")}${c.left ? ` ${c.left} left out: empty, or past the first 1,000.` : ""}${c.n ? " Look them over, then tick them and choose Publish." : ""}`,
   "secret-rotated": "Identity secret rotated. Update it on your servers.",
   "key-rotated": "Public key rotated. Update your embed snippets.",
   password: "Password changed. Other sessions were signed out.",
@@ -82,7 +83,7 @@ export interface LayoutOptions {
 
 export function layout(o: LayoutOptions): string {
   const f = o.flash ? FLASH[o.flash] : undefined;
-  const flash = typeof f === "function" ? f(o.flashCounts ?? { n: 0, skip: 0 }) : f;
+  const flash = typeof f === "function" ? f(o.flashCounts ?? { n: 0, skip: 0, left: 0 }) : f;
   return html`<!DOCTYPE html>
 <html lang="en">
 <head>
