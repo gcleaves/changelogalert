@@ -159,7 +159,11 @@ label [id] { scroll-margin-top: 110px; } /* a link to a field shows its label to
 .kv > span { width: 120px; color: var(--muted); font-weight: 600; }
 .keys .kv code { flex: 0 1 auto; padding: 4px 8px; background: var(--bg); border-radius: 6px; word-break: break-all; }
 .snippets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
-.snippet-head { display: flex; justify-content: space-between; align-items: center; }
+.snippet-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.snippet-head button { flex: none; }
+.assistant { margin-bottom: 16px; }
+.assistant summary { cursor: pointer; font-size: 13px; }
+.assistant pre { margin-top: 10px; }
 .narrow-card { max-width: 480px; }
 
 /* Sign-in page: Keycloak button, password form tucked away as break-glass. */

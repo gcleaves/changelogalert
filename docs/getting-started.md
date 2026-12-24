@@ -42,6 +42,8 @@ The widget only loads on sites you allow, so nothing appears until you do this.
 | New updates to pop up on their own, then get out of the way | **Toast** or **Banner** | Give them a "What's new" element too, so past updates stay within reach once everything is seen |
 | A full changelog page inside your app | **Inline** | Give it a container, such as `#changelog` |
 
+**Using a coding assistant?** **Copy prompt**, at the top of the tab, gives Claude Code, Cursor or another assistant what it needs to do this step and step 5 in your app's repository. It holds your public key, never the identity secret.
+
 Copy the snippet into your app's HTML, before `</body>` or in your layout template, and deploy or reload. You can use several at once: a toast for news and an inline feed on your `/changelog` page, for example.
 
 The project key in the snippet (`pk_…`) is public: it's meant to be in your pages. The identity secret (`sk_…`, under **Settings & style → Keys**) is not: keep it on your server.

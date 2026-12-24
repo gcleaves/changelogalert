@@ -12,6 +12,7 @@ import type { Project } from "../repo/projects.js";
 import { html, trustedHtml, type SafeHtml } from "./html.js";
 import { BUILTIN_LABELS, builtinLabels, languageName } from "../content/i18n.js";
 import type { TranslationFields } from "../content/translations.js";
+import { assistantPrompt, WIDGET_GUIDES, type GuideLink } from "./assistantPrompt.js";
 import { csrfField, errorList, fieldAttrs, fieldError, isoTime, type FormError } from "./layout.js";
 import { tenantBase, tp } from "./paths.js";
 
@@ -756,15 +757,20 @@ ${p.webhooks.length ? html`<section class="card stack keys">
 
 /* --------------------------------------------------------------- embed -- */
 
-export function embedPage(o: { project: Project; publicUrl: string }): SafeHtml {
+export function embedPage(o: { project: Project; publicUrl: string; guides?: GuideLink[] }): SafeHtml {
   const p = o.project;
   return html`${projectHead(p, "embed")}${embedSnippets({
     key: p.publicKey, allowedOrigins: p.allowedOrigins, settingsHref: `/projects/${p.id}/settings#allowed-origins`, publicUrl: o.publicUrl, kind: "project",
+    requireIdentity: p.requireIdentity, guides: o.guides,
   })}`;
 }
 
 /** Embed instructions for a project's key or a collection's: the same widget, the same options. */
-export function embedSnippets(o: { key: string; allowedOrigins: string[]; settingsHref: string; publicUrl: string; kind: "project" | "collection" }): SafeHtml {
+export function embedSnippets(o: {
+  key: string; allowedOrigins: string[]; requireIdentity: boolean; settingsHref: string; publicUrl: string; kind: "project" | "collection";
+  /** What the assistant prompt says to read; this repository's guides by default. */
+  guides?: GuideLink[];
+}): SafeHtml {
   const p = { publicKey: o.key, allowedOrigins: o.allowedOrigins };
   const src = `${o.publicUrl}/widget.js`;
   const tag = (attrs: string) => `<script src="${src}" data-project="${p.publicKey}" ${attrs} defer></script>`;
@@ -880,6 +886,11 @@ ${tag(`data-variant="banner" data-target="#whats-new"`)}
 ${p.allowedOrigins.length === 0
   ? html`<div class="errors" role="alert"><p>No allowed origins yet: browsers will refuse to load this widget on your site. Add your app's origin under <a href="${tp(o.settingsHref)}">Settings</a>.</p></div>`
   : html`<p class="muted">Allowed on: ${p.allowedOrigins.map((x, i) => html`${i ? ", " : ""}<code>${x}</code>`)}</p>`}
+<section class="card stack assistant" id="assistant">
+  <div class="snippet-head"><h2>Set it up with an AI assistant</h2><button type="button" class="primary" data-copy="#code-assistant">Copy prompt</button></div>
+  <p class="muted">Paste it into Claude Code, Cursor or another coding assistant, in your app's repository. It has your public key and links to the guides, and never your identity secret.</p>
+  <details><summary>See the prompt</summary><pre><code id="code-assistant">${assistantPrompt({ ...o, guides: o.guides ?? WIDGET_GUIDES })}</code></pre></details>
+</section>
 <div class="snippets">
 ${snippets.map((s) => html`
   <section class="card stack" id="${s.id}">

@@ -982,7 +982,7 @@ export function adminRoutes(d: Deps): Router {
   r.get("/projects/:id/embed", (req, res) => {
     const p = loadProject(req, res);
     if (!p) return;
-    render(req, res, `${p.name} embed`, pages.embedPage({ project: p, publicUrl: d.publicUrl }));
+    render(req, res, `${p.name} embed`, pages.embedPage({ project: p, publicUrl: d.publicUrl, guides: d.dashboard?.widgetGuides }));
   });
 
   /* ---------------------------------------------------- collections -- */
@@ -1000,7 +1000,7 @@ export function adminRoutes(d: Deps): Router {
   const collectionPage = (req: Request, res: Response, c: Collection, values: collectionViews.CollectionValues, errors?: FormError[]) =>
     render(req, res, c.name, collectionViews.collectionPage({
       collection: c, projects: R(res).projects.list(), values, errors, csrf: auth.csrfToken(req, res),
-      publicUrl: d.publicUrl, publicBase: publicBase(res),
+      publicUrl: d.publicUrl, publicBase: publicBase(res), guides: d.dashboard?.widgetGuides,
     }), { status: errors?.length ? 400 : 200 });
 
   r.get("/collections", (req, res) => {
