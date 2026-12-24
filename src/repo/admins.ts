@@ -140,8 +140,8 @@ export class SessionRepo {
   destroyAllInTenant(tenantId: number): void {
     this.db.prepare("DELETE FROM sessions WHERE tenant_id = ?").run(tenantId);
   }
-  destroyAllFor(adminId: number, exceptHash?: string): void {
-    this.db.prepare("DELETE FROM sessions WHERE admin_id = ? AND id_hash != ?").run(adminId, exceptHash ?? "");
+  destroyAllFor(adminId: number): void {
+    this.db.prepare("DELETE FROM sessions WHERE admin_id = ?").run(adminId);
   }
   purgeExpired(): void {
     const now = Date.now();

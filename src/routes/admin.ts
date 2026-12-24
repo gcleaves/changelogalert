@@ -4,7 +4,7 @@ import { renderMarkdown, plainText } from "../content/markdown.js";
 import { builtinLabels, LabelOverridesSchema, parseLanguages, relabel } from "../content/i18n.js";
 import { cleanTranslation, translationInput, translationProblems, type TranslationFields } from "../content/translations.js";
 import { CATEGORIES, FOLLOWING_COLORS, LabelsSchema, ThemeSchema, validateCustomCss, type Category, type Labels } from "../content/style.js";
-import type { Admin, SessionRepo } from "../repo/admins.js";
+import type { Admin, Session, SessionRepo } from "../repo/admins.js";
 import { MAX_BULK, type BulkChanged, type Entry, type FeedRepo } from "../repo/entries.js";
 import type { TenantRepos } from "../repo/index.js";
 import { MAX_TOKENS_PER_ADMIN, TOKEN_LIFETIMES_DAYS, type ApiTokenRepo, type TokenScope } from "../repo/apiTokens.js";
@@ -1241,6 +1241,7 @@ export function adminRoutes(d: Deps): Router {
   const accountPage = (req: Request, res: Response, o: { errors?: string[]; mcp?: Partial<pages.McpAccountOptions>; status?: number } = {}) =>
     render(req, res, "Account", pages.accountPage({
       me: me(res), csrf: auth.csrfToken(req, res), passwordLogin: passwordLogin(res), providerLabel: providerLabel(res), errors: o.errors, mcp: mcpOptions(res, me(res), o.mcp),
+      passwordChanged: req.query.ok === "password",
     }), { status: o.status });
 
   r.get("/account", (req, res) => accountPage(req, res));
@@ -1270,6 +1271,12 @@ export function adminRoutes(d: Deps): Router {
     res.redirect(303, tp("/account?ok=token-revoked#mcp"));
   });
 
+  r.post("/account/tokens/revoke-all", requireRecentSignIn("account"), (req, res) => {
+    const revoked = d.apiTokens.revokeAllFor(me(res).id);
+    if (revoked) audit(req, res, "token.revoked_all", { tokens_revoked: revoked });
+    res.redirect(303, tp("/account?ok=tokens-revoked"));
+  });
+
   r.post("/account/password", async (req, res) => {
     const admin = me(res);
     if (!passwordLogin(res) || !admin.password_hash) return notFound(req, res);
@@ -1281,7 +1288,12 @@ export function adminRoutes(d: Deps): Router {
       return accountPage(req, res, { errors, status: 400 });
     }
     R(res).admins.setPassword(admin.id, await hashPassword(password));
-    d.sessions.destroyAllFor(admin.id, res.locals.session.id_hash);
+    // Every session ends, this one too: if someone copied its cookie, it stops
+    // working. This browser gets a new one, which also counts as a recent
+    // sign-in, so it can revoke API tokens straight away.
+    const idToken = (res.locals.session as Session).id_token ?? undefined;
+    d.sessions.destroyAllFor(admin.id);
+    auth.startSession(res, admin.id, idToken);
     audit(req, res, "user.password_changed");
     res.redirect(303, tp("/account?ok=password"));
   });

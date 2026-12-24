@@ -59,12 +59,12 @@ export class ApiTokenRepo {
     return t;
   }
 
-  /** Revokes one of this admin's tokens. */
   /** Revokes every token of an admin; returns how many there were. */
   revokeAllFor(adminId: number): number {
     return Number(this.db.prepare("DELETE FROM api_tokens WHERE admin_id = ?").run(adminId).changes);
   }
 
+  /** Revokes one of this admin's tokens. */
   revoke(adminId: number, id: number): boolean {
     return Number(this.db.prepare("DELETE FROM api_tokens WHERE admin_id = ? AND id = ?").run(adminId, id).changes) > 0;
   }

@@ -45,6 +45,7 @@ const FLASH: Record<string, string | ((c: FlashCounts) => string)> = {
   "admin-enabled": "Admin enabled. They can sign in again.",
   welcome: "Your password is set. You're signed in.",
   "token-revoked": "Token revoked.",
+  "tokens-revoked": "All your API tokens were revoked.",
   "signin-saved": "New sign-in settings saved. Test them, then activate them.",
   "signin-discarded": "New sign-in settings discarded.",
   "signin-tested": "Test sign-in worked. You can activate the new settings.",
