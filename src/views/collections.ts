@@ -2,6 +2,7 @@ import type { Collection } from "../repo/collections.js";
 import type { Project } from "../repo/projects.js";
 import { html, trustedHtml, type SafeHtml } from "./html.js";
 import { csrfField, errorList, fieldAttrs, fieldError, type FormError } from "./layout.js";
+import type { GuideLink } from "./assistantPrompt.js";
 import { embedSnippets } from "./pages.js";
 import { tp } from "./paths.js";
 
@@ -46,7 +47,7 @@ export function collectionsPage(o: { collections: Collection[]; projects: Projec
 
 export function collectionPage(o: {
   collection: Collection; projects: Project[]; values: CollectionValues; errors?: FormError[]; csrf: string;
-  publicUrl: string; publicBase: string;
+  publicUrl: string; publicBase: string; guides?: GuideLink[];
 }): SafeHtml {
   const c = o.collection;
   const v = o.values;
@@ -114,7 +115,7 @@ ${errorList(o.errors)}
 </section>
 
 <h2 id="embed">Embed</h2>
-${embedSnippets({ key: c.publicKey, allowedOrigins: c.allowedOrigins, settingsHref: `/collections/${c.id}#allowed-origins`, publicUrl: o.publicUrl, kind: "collection" })}
+${embedSnippets({ key: c.publicKey, allowedOrigins: c.allowedOrigins, settingsHref: `/collections/${c.id}#allowed-origins`, publicUrl: o.publicUrl, kind: "collection", requireIdentity: c.requireIdentity, guides: o.guides })}
 
 <form method="post" action="${tp(`/collections/${c.id}/delete`)}" class="danger-zone row" data-confirm="Delete this collection? Its widget stops working; the projects and their updates stay.">
   ${csrfField(o.csrf)}

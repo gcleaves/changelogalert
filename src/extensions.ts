@@ -5,6 +5,7 @@ import type { DB } from "./db.js";
 import type { Admin } from "./repo/admins.js";
 import type { TenantRepos } from "./repo/index.js";
 import type { Tenant } from "./repo/tenants.js";
+import type { GuideLink } from "./views/assistantPrompt.js";
 import type { SafeHtml } from "./views/html.js";
 import type { SitemapPage } from "./routes/seo.js";
 
@@ -108,6 +109,8 @@ export interface Extensions {
     formActionOrigins?: string[];
     /** A notice at the top of every dashboard page, such as a usage warning. Plain text. */
     notice?(tenant: Tenant): string | undefined;
+    /** Guides (Markdown, at public addresses) that the Embed tab's assistant prompt says to read, instead of this repository's. */
+    widgetGuides?: GuideLink[];
   };
   /** Public changelog pages (/<tenant>/changelog/<slug>). */
   publicPage?: {
