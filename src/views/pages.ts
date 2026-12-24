@@ -1031,6 +1031,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "user.removed": "Removed an admin",
   "token.created": "Created an API token",
   "token.revoked": "Revoked an API token",
+  "token.revoked_all": "Revoked all their API tokens",
   "entry.shown_again": "Showed an update again",
   "entries.exported": "Exported updates",
   "entries.imported": "Imported updates",
@@ -1088,7 +1089,7 @@ export interface McpAccountOptions {
   tokenErrors?: string[];
 }
 
-export function accountPage(o: { me: Admin; csrf: string; errors?: string[]; passwordLogin: boolean; providerLabel?: string; mcp: McpAccountOptions }): SafeHtml {
+export function accountPage(o: { me: Admin; csrf: string; errors?: string[]; passwordLogin: boolean; providerLabel?: string; mcp: McpAccountOptions; /** They just changed their password. */ passwordChanged?: boolean }): SafeHtml {
   const provider = o.providerLabel ?? "your sign-in provider";
   const identity = !o.passwordLogin || !o.me.password_hash
     ? html`<section class="card narrow-card">
@@ -1109,9 +1110,25 @@ export function accountPage(o: { me: Admin; csrf: string; errors?: string[]; pas
   return html`
 <div class="page-head"><h1>Account</h1></div>
 <div class="stack">
+${o.passwordChanged && o.mcp.apiTokens ? tokensStillWork(o.mcp.tokens, o.csrf) : ""}
 ${identity}
 ${mcpSection(o.mcp, o.csrf)}
 </div>`;
+}
+
+/** After a password change: API tokens aren't tied to the password, so say so and offer to revoke them. */
+function tokensStillWork(tokens: ApiToken[], csrf: string, now = Date.now()): SafeHtml | "" {
+  const live = tokens.filter((t) => t.expires_at > now);
+  const n = live.length;
+  if (!n) return "";
+  return html`<section class="notice" role="status">
+  <strong>${n === 1 ? "Your API token still works" : `Your ${n} API tokens still work`}: ${live.map((t) => t.name).join(", ")}</strong>
+  <p>Changing your password doesn't revoke ${n === 1 ? "it" : "them"}. If someone else may have used your account, revoke ${n === 1 ? "it" : "them"} now. Whatever uses ${n === 1 ? "it" : "them"}, such as CI or an AI assistant, will need a new token.</p>
+  <form method="post" action="${tp(`/account/tokens/revoke-all`)}" data-confirm="Revoke ${n === 1 ? "this token" : `all ${n} tokens`}? Whatever uses ${n === 1 ? "it" : "them"} stops working.">
+    ${csrfField(csrf)}
+    <button type="submit" class="danger small">${n === 1 ? "Revoke it" : `Revoke all ${n}`}</button> <a href="#mcp">Look at ${n === 1 ? "it" : "them"} first</a>
+  </form>
+</section>`;
 }
 
 function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {

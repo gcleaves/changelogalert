@@ -126,6 +126,72 @@ test("users: a reset link replaces the old one and, once used, ends sessions and
   await assert.rejects(loggedIn(t, "bob@example.com"), /login failed/, "the old password no longer works");
 });
 
+test("users: changing your password ends every other session, and copies of this one", async () => {
+  const t = testApp();
+  const here = await loggedIn(t);
+  const elsewhere = await loggedIn(t);
+  const colleague = await loggedIn(t, "bob@example.com");
+  const copied = here.cookies.map((c) => c.split(";")[0]!).filter((c) => !c.endsWith("=")).join("; ");
+  const withCopy = () => request(t.app).get("/org/projects").set("Cookie", copied);
+  assert.equal((await withCopy()).status, 200);
+
+  // A wrong current password, or a short new one, changes nothing.
+  assert.equal((await post(here.agent, "/org/account/password", here.csrf, { current: "not my password", password: NEW_PASSWORD })).status, 400);
+  assert.equal((await post(here.agent, "/org/account/password", here.csrf, { current: PASSWORD, password: "short" })).status, 400);
+  assert.equal((await elsewhere.agent.get("/org/projects")).status, 200);
+
+  const res = await post(here.agent, "/org/account/password", here.csrf, { current: PASSWORD, password: NEW_PASSWORD });
+  assert.equal(res.headers.location, "/org/account?ok=password");
+  assert.equal((await here.agent.get("/org/projects")).status, 200, "this browser stays signed in");
+  const refused = await elsewhere.agent.get("/org/projects");
+  assert.equal(refused.status, 303);
+  assert.equal(refused.headers.location, "/org/login");
+  assert.equal((await post(elsewhere.agent, "/org/account/password", elsewhere.csrf, { current: NEW_PASSWORD, password: "an attacker's password" })).status, 403);
+  assert.equal((await withCopy()).status, 303, "a copy of this browser's old cookie is refused too");
+  assert.equal((await colleague.agent.get("/org/projects")).status, 200, "other people stay signed in");
+  await assert.rejects(loggedIn(t), /login failed/, "the old password no longer works");
+});
+
+test("users: after a password change, the page says API tokens still work and revokes them all when asked", async () => {
+  const t = testApp();
+  const { agent, csrf } = await loggedIn(t);
+  await loggedIn(t, "bob@example.com");
+  const me = t.repos.admins.byEmail("admin@example.com")!.id;
+  const bob = t.repos.admins.byEmail("bob@example.com")!.id;
+  const make = (admin: number, name: string) => t.repos.apiTokens.create(admin, name, "read", 30).token;
+  const use = async (token: string) => (await request(t.app).get("/org/api/v1/projects").set("Authorization", `Bearer ${token}`)).status;
+  const change = async (from: string, to: string, token: string) => {
+    const res = await post(agent, "/org/account/password", token, { current: from, password: to });
+    assert.equal(res.status, 303);
+    return agent.get(res.headers.location!);
+  };
+
+  // No tokens, or only expired ones: nothing to say.
+  t.repos.apiTokens.create(me, "long gone", "read", 30, Date.now() - 31 * 86_400_000);
+  let page = await change(PASSWORD, NEW_PASSWORD, csrf);
+  assert.match(page.text, /Password changed/);
+  assert.doesNotMatch(page.text, /still work/);
+
+  const mine = [make(me, "<b>CI</b>"), make(me, "laptop")];
+  const theirs = make(bob, "bob's");
+  assert.doesNotMatch((await agent.get("/org/account")).text, /still work/, "only after a password change");
+  ageSessions(t); // the change itself counts as a recent sign-in
+  page = await change(NEW_PASSWORD, PASSWORD, csrfFrom(page.text));
+  assert.match(page.text, /Your 2 API tokens still work: laptop, &lt;b&gt;CI&lt;\/b&gt;/);
+  assert.match(page.text, /action="\/org\/account\/tokens\/revoke-all"/);
+  assert.deepEqual([await use(mine[0]!), await use(mine[1]!)], [200, 200]);
+
+  assert.equal((await post(agent, "/org/account/tokens/revoke-all", "wrong")).status, 403);
+  const revoked = await post(agent, "/org/account/tokens/revoke-all", csrfFrom(page.text));
+  assert.equal(revoked.headers.location, "/org/account?ok=tokens-revoked");
+  assert.match((await agent.get(revoked.headers.location!)).text, /All your API tokens were revoked/);
+  assert.deepEqual([await use(mine[0]!), await use(mine[1]!), await use(theirs)], [401, 401, 200], "only your own");
+  assert.match((await agent.get("/org/audit")).text, /Revoked all their API tokens/);
+
+  ageSessions(t);
+  assert.equal((await post(agent, "/org/account/tokens/revoke-all", csrfFrom((await agent.get("/org/account")).text))).headers.location, "/org/login?reauth=account");
+});
+
 test("users: disabling an admin signs them out, revokes their tokens and blocks sign-in until enabled", async () => {
   const t = testApp();
   const admin = await loggedIn(t);
