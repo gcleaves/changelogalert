@@ -21,8 +21,8 @@ jobs:
     name: Typecheck, tests and build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           # Same major version as the production image (Dockerfile).
           node-version: "22"
@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     # The VPS builds this image on every deploy; catch a broken Dockerfile here.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -t changelog-alert:ci .
       - name: Start it read-only, as deployed, and wait for healthy
         run: |
