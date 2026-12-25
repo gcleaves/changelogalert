@@ -147,7 +147,7 @@ export function buildOperations(c: McpContext): Map<string, Operation> {
 }
 
 function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> } {
-  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.1" }, { instructions: INSTRUCTIONS + (c.access === "draft" ? DRAFT_ONLY : "") });
+  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.2" }, { instructions: INSTRUCTIONS + (c.access === "draft" ? DRAFT_ONLY : "") });
   const ops = new Map<string, Operation>();
   const done = () => ({ server, ops });
   const dashboard = (path: string) => `${c.dashboardUrl}${path}`;
