@@ -120,6 +120,8 @@ Signing in again (for the console and for managing admins) asks the provider to 
 docker compose exec changelog-alert node --no-warnings=ExperimentalWarning dist/src/cli/create-admin.js you@example.com
 ```
 
+If that admin already exists, this resets their password, enables them if they were disabled and signs them out everywhere. If they have API tokens, it asks whether to revoke those too. A script can't answer, so without a terminal it revokes them; add `--keep-tokens` to keep them.
+
 Turn `PASSWORD_LOGIN` off again afterwards.
 
 **Operator console.** `https://changelog.example.com/platform` lists the tenants and creates, renames, disables and deletes them. Set `OIDC_OPERATOR_ROLE`, create that role like the admin role, and give it only to yourself (and anyone else who runs the server). The provider asks for your password every time you open the console. A new tenant's first admin gets a one-time invite link, shown once in the console: send it to them privately. They set a password and can then switch the tenant to its own sign-in provider: send them the [tenant admin guide](tenant-admins.md).
