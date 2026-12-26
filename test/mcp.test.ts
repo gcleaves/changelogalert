@@ -16,7 +16,7 @@ let kc: Awaited<ReturnType<typeof startFakeKeycloak>>;
 before(async () => { kc = await startFakeKeycloak(); });
 after(async () => { await kc.close(); });
 
-function tokenFor(t: TestApp, scope: "read" | "write" = "write", email = "admin@example.com") {
+function tokenFor(t: TestApp, scope: "read" | "draft" | "write" = "write", email = "admin@example.com") {
   const admin = t.repos.admins.byEmail(email) ?? t.repos.admins.byId(t.repos.admins.create(email, "unused"))!;
   return { admin, ...t.repos.apiTokens.create(admin.id, "test", scope, 30) };
 }
@@ -54,6 +54,37 @@ test("mcp: no token gets 401 with a bearer challenge, and no OAuth metadata with
   assert.equal((await request(t.app).get("/.well-known/oauth-protected-resource/org/mcp")).status, 404);
 });
 
+test("mcp: every tool sets all four hints, matching what the connection can do", async () => {
+  const t = testApp();
+  const hints = async (scope: "read" | "draft" | "write") => {
+    const r = await mcp(t, tokenFor(t, scope).token).call("tools/list");
+    const tools = r.body.result.tools as { name: string; annotations: Record<string, unknown> }[];
+    return Object.fromEntries(tools.map(({ name, annotations: a }) =>
+      [name, [a.readOnlyHint, a.destructiveHint, a.idempotentHint, a.openWorldHint]]));
+  };
+  // readOnly, destructive, idempotent, openWorld
+  const READ = [true, false, true, false];
+  const read = { list_projects: READ, get_project: READ, list_changes: READ, list_collections: READ, get_change: READ };
+  assert.deepEqual(await hints("read"), read);
+  assert.deepEqual(await hints("draft"), {
+    ...read,
+    create_change: [false, false, false, false],
+    update_change: [false, true, true, false],
+  });
+  assert.deepEqual(await hints("write"), {
+    ...read,
+    create_change: [false, true, false, true],
+    update_change: [false, true, true, true],
+    publish_change: [false, true, true, true],
+    publish_release: [false, true, true, true],
+    unpublish_change: [false, true, true, true],
+    show_change_again: [false, true, false, true],
+    delete_change: [false, true, true, true],
+    create_project: [false, false, false, false],
+    update_project: [false, true, true, true],
+  });
+});
+
 test("mcp: a token works with the official MCP client over real HTTP", async () => {
   const t = testApp();
   const p = makeProject(t);
@@ -70,8 +101,6 @@ test("mcp: a token works with the official MCP client over real HTTP", async () 
       "create_change", "create_project", "delete_change", "get_change", "get_project", "list_changes", "list_collections",
       "list_projects", "publish_change", "publish_release", "show_change_again", "unpublish_change", "update_change", "update_project",
     ]);
-    assert.equal(tools.find((x) => x.name === "delete_change")!.annotations?.destructiveHint, true);
-    assert.equal(tools.find((x) => x.name === "list_changes")!.annotations?.readOnlyHint, true);
     const res = await client.callTool({ name: "list_projects", arguments: {} });
     const out = JSON.parse((res.content as { text: string }[])[0]!.text);
     assert.equal(out.projects[0].slug, p.slug);

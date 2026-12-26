@@ -244,11 +244,20 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
     settings_url: dashboard(`/projects/${p.id}/settings`),
   });
 
-  type Annotations = { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean };
+  /**
+   * What clients are told about a tool, so they know when to ask the user
+   * first. Every tool sets all four: app directories reject missing ones.
+   * - destructiveHint: it overwrites or removes something, or reaches people in
+   *   a way that can't be taken back. That it can be undone isn't enough for false.
+   * - openWorldHint: it can change what the public sees (widgets, public page,
+   *   RSS, webhooks), rather than only this account's own data.
+   */
+  type Annotations = { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
+  const READ: Annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   /** Registers a tool whose handler returns JSON, turning ToolError into an error result. */
   const tool = <S extends z.ZodRawShape>(name: string, title: string, description: string, shape: S, annotations: Annotations, run: (args: z.infer<z.ZodObject<S>>) => unknown) => {
     ops.set(name, { shape, run: run as Operation["run"] });
-    server.registerTool(name, { title, description, inputSchema: shape, annotations: { title, openWorldHint: false, ...annotations } }, (async (args: z.infer<z.ZodObject<S>>): Promise<CallToolResult> => {
+    server.registerTool(name, { title, description, inputSchema: shape, annotations: { title, ...annotations } }, (async (args: z.infer<z.ZodObject<S>>): Promise<CallToolResult> => {
       try {
         const out = run(args);
         c.onToolCall?.(name, true);
@@ -264,11 +273,11 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   /* ------------------------------------------------------------- read -- */
 
-  tool("list_projects", "List projects", "Lists every project (changelog) with its id, slug and number of changes.", {}, { readOnlyHint: true },
+  tool("list_projects", "List projects", "Lists every project (changelog) with its id, slug and number of changes.", {}, READ,
     () => ({ projects: c.projects.list().map(projectSummary) }));
 
   tool("get_project", "Get project", "A project's widget settings (allowed origins, theme, texts, languages, custom CSS), embed details and read statistics.",
-    { project: ProjectRef }, { readOnlyHint: true },
+    { project: ProjectRef }, READ,
     ({ project: ref }) => projectDetail(project(ref)));
 
   tool("list_changes", "List changes", "Lists a project's changes, newest first, with status (draft, scheduled or published) and how many users have seen and opened each.",
@@ -279,7 +288,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
       release: ReleaseName.optional().describe("Only changes of this release."),
       limit: z.number().int().min(1).max(200).default(50),
     },
-    { readOnlyHint: true },
+    READ,
     ({ project: ref, status, external_ref, release, limit }) => {
       const p = project(ref);
       const all = c.entries.listForAdmin(p.id).filter((e) => (status === "all" || statusOf(e) === status)
@@ -287,7 +296,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
       return { project: p.slug, total: all.length, changes: all.slice(0, limit).map((e) => changeSummary(p, e)) };
     });
 
-  tool("list_collections", "List collections", "Lists collections: widgets that show several projects' changes in one list. Each has its own key; manage them in the dashboard.", {}, { readOnlyHint: true },
+  tool("list_collections", "List collections", "Lists collections: widgets that show several projects' changes in one list. Each has its own key; manage them in the dashboard.", {}, READ,
     () => {
       const slugs = new Map(c.projects.list().map((p) => [p.id, p.slug]));
       return {
@@ -300,7 +309,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
     });
 
   tool("get_change", "Get change", "One change in full, including its Markdown description and its translations.",
-    { project: ProjectRef, change_id: ChangeId }, { readOnlyHint: true },
+    { project: ProjectRef, change_id: ChangeId }, READ,
     ({ project: ref, change_id }) => { const p = project(ref); return changeDetail(p, change(p, change_id)); });
 
   /**
@@ -364,7 +373,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
       external_ref: ExternalRef.optional().describe("Where it comes from: the pull request or issue URL, or another id. If a change of this project already has it, that change is returned (already_existed: true) and nothing is created."),
       release: ReleaseName.optional(),
     },
-    { readOnlyHint: false, destructiveHint: false },
+    { readOnlyHint: false, destructiveHint: !draftOnly, idempotentHint: false, openWorldHint: !draftOnly },
     (a) => {
       const p = project(a.project);
       if (draftOnly && (a.publish || a.publish_at)) throw new ToolError("This connection can only save drafts: leave publish and publish_at out. A person publishes it from the dashboard.", 403);
@@ -403,7 +412,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
       external_ref: ExternalRef.nullable().optional().describe("Where it comes from, unique in the project. null clears it."),
       release: ReleaseName.nullable().optional().describe("The release it ships in. null clears it."),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: !draftOnly },
     (a) => {
       const p = project(a.project);
       const e = change(p, a.change_id);
@@ -433,7 +442,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   tool("publish_change", "Publish change", "Publishes a change so it appears in users' widgets, now or at publish_at.",
     { project: ProjectRef, change_id: ChangeId, publish_at: When.optional() },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     (a) => {
       const p = project(a.project);
       const e = change(p, a.change_id);
@@ -444,7 +453,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   tool("publish_release", "Publish release", "Publishes every draft of a release at once, for when that release is deployed. Drafts dated in the past keep their date; the others go live now. Published changes are left as they are, so calling it again does nothing more.",
     { project: ProjectRef, release: ReleaseName },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     (a) => {
       const p = project(a.project);
       const published = c.entries.publishRelease(p.id, a.release);
@@ -458,7 +467,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   tool("unpublish_change", "Unpublish change", "Turns a published or scheduled change back into a draft, removing it from users' widgets.",
     { project: ProjectRef, change_id: ChangeId },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     (a) => {
       const p = project(a.project);
       const e = change(p, a.change_id);
@@ -468,7 +477,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   tool("show_change_again", "Show change again", "Makes a published change unread for every user again, including those who already saw it, so their widgets show it as new. A change with show_as_new false is announced this way. Seen and opened counts are kept. Only when the user asks for it.",
     { project: ProjectRef, change_id: ChangeId },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     (a) => {
       const p = project(a.project);
       const e = change(p, a.change_id);
@@ -478,7 +487,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   tool("delete_change", "Delete change", "Deletes a change and its read statistics for good. Prefer unpublish_change if it may be needed again.",
     { project: ProjectRef, change_id: ChangeId },
-    { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     (a) => {
       const p = project(a.project);
       const e = change(p, a.change_id);
@@ -488,7 +497,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   tool("create_project", "Create project", "Creates a project (a separate changelog with its own widget). Add allowed origins with update_project before embedding it.",
     { name: z.string().max(80), slug: z.string().max(48).describe("2–48 lowercase letters, digits or hyphens; used to refer to the project.") },
-    { readOnlyHint: false, destructiveHint: false },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     (a) => {
       const name = NameSchema.safeParse(a.name), slug = SlugSchema.safeParse(a.slug);
       const errors = [...(name.success ? [] : [name.error.issues[0]!.message]), ...(slug.success ? [] : [slug.error.issues[0]!.message])];
@@ -515,7 +524,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
       languages: z.array(LanguageTag).max(MAX_LANGUAGES).optional().describe("Replaces the project's other languages: each can have a translation of every change and its own widget texts. Removing one hides its translations (they're kept)."),
       label_translations: z.record(LanguageTag, LabelsInput.nullable()).optional().describe("Widget texts per other language, changing only the ones given from the built-in ones (empty text: back to built in); null: all built in."),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     (a) => {
       const p = project(a.project);
       const errors: string[] = [];
