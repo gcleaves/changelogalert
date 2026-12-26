@@ -390,3 +390,5 @@ Copyright (C) 2026 Geoffrey Cleaves.
 - **The widget (`widget/`):** [MIT](widget/LICENSE). It runs inside your own app, so it has a permissive licence.
 
 The name "Changelog Alert" and the logo aren't covered by these licences: see [TRADEMARKS.md](TRADEMARKS.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+[![M8ven Score](https://m8ven.ai/badge/mcp/gcleaves-changelogalert-m4247a?v=061ed38da5dcebc670c3c8908af109ec)](https://m8ven.ai/mcp/gcleaves-changelogalert-m4247a?s=readme)
