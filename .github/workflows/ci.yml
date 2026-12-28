@@ -75,8 +75,8 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     steps:
-      # The VPS fetches from GitHub on its own (a read-only deploy key and an SSH
-      # origin), so this only runs the sync on the box.
+      # The VPS fetches from GitHub on its own (a private repo needs a read-only
+      # deploy key there), so this only runs the sync on the box.
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1
         with:
