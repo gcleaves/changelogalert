@@ -14,20 +14,8 @@ The files are in [`deploy/`](../deploy): `docker-compose.yml`, `.env.example`, `
 
 Do everything on the VPS as the `deploy` user, which must be in the `docker` group. The checkout lives in `/home/deploy/projects/changelog-alert`.
 
-The repo is private, so the checkout fetches with a read-only deploy key. GitHub allows a deploy key on one repository only, so this repo gets its own key and an SSH host alias:
-
 ```bash
-ssh-keygen -t ed25519 -N '' -f ~/.ssh/changelog-alert -C changelog-alert-deploy
-```
-
-```bash
-printf 'Host github-changelog-alert\n  HostName github.com\n  User git\n  IdentityFile ~/.ssh/changelog-alert\n  IdentitiesOnly yes\n' >> ~/.ssh/config
-```
-
-Add `~/.ssh/changelog-alert.pub` to the repo under **Settings → Deploy keys** (read-only). Then clone through the alias:
-
-```bash
-mkdir -p ~/projects && git clone git@github-changelog-alert:<owner>/changelog-alert.git ~/projects/changelog-alert
+git clone https://github.com/gcleaves/changelogalert.git ~/projects/changelog-alert
 ```
 
 ## 2. Find the proxy's Docker network
@@ -250,11 +238,17 @@ The container runs as an unprivileged user with a read-only filesystem, no capab
 
 `deploy/.env`, `deploy/backup.env` and `deploy/backups/` are untracked, so the reset never touches them. Any edit to a tracked file on the VPS is discarded.
 
-The deploy job is skipped until `DEPLOY_ENABLED` is `true` and `DEPLOY_HOST` is set. One-time setup:
+The deploy job is skipped until `DEPLOY_ENABLED` is `true` and `DEPLOY_HOST` is set. It needs your own copy of the repo on GitHub, such as a fork, because the settings below and the pushes to `main` are yours. One-time setup:
 
-1. **The VPS checkout fetches on its own.** As the deploy user, `git fetch` in `~/projects/changelog-alert` must work without a prompt: that's the deploy key and alias from step 1.
+1. **The VPS checkout fetches from your copy.** On the VPS, as the deploy user:
+
+   ```bash
+   git -C ~/projects/changelog-alert remote set-url origin https://github.com/<owner>/<repo>.git
+   ```
+
+   `git fetch` there must work without a prompt. A public copy needs nothing more. For a private one, give the VPS a read-only [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys#deploy-keys) and use the repo's SSH address instead.
 2. **GitHub can log in to the VPS.** `DEPLOY_SSH_KEY` is the private key whose public half is in the deploy user's `~/.ssh/authorized_keys`. You can reuse the key from your other projects (GitHub can't show a stored secret, so you need the original file).
-3. **Repository settings.** From your machine, in this repo:
+3. **Repository settings.** From your machine, in a clone of your copy:
 
    ```bash
    gh variable set DEPLOY_HOST --body <VPS address>
