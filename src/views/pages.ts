@@ -486,7 +486,7 @@ ${errorList(o.errors)}
       </label>
       <label>Release <small class="muted">Optional, e.g. v2.4.0. Its drafts can be published together when it's deployed.</small>
         <input name="release" maxlength="60" value="${v.release}" pattern="[A-Za-z0-9][A-Za-z0-9._+\-]*" autocomplete="off" class="mono"></label>
-      <label>Reference <small class="muted">Optional: where it came from, such as the pull request's URL. Unique in the project.</small>
+      <label>Reference <small class="muted">Optional: where it came from, such as the pull request's URL. Only one update per project can use it, so automated tools don't create the same update twice.</small>
         <input name="external_ref" maxlength="500" value="${v.external_ref}" autocomplete="off" class="mono"></label>
       <label class="check"><input type="checkbox" name="pinned" value="1" ${v.pinned ? trustedHtml("checked") : ""}>
         <span>Pin to top <small class="muted">Listed first, before newer updates.</small></span></label>
