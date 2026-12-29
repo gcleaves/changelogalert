@@ -156,7 +156,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
   const reaches = (id: number) => c.projectIds === null || c.projectIds.includes(id);
   const projects = () => c.projects.list().filter((p) => reaches(p.id));
   const instructions = INSTRUCTIONS + (c.access === "draft" ? DRAFT_ONLY : "") + (c.projectIds ? limitedTo(projects().map((p) => p.slug)) : "");
-  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.2" }, { instructions });
+  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.2.0" }, { instructions });
   const ops = new Map<string, Operation>();
   const done = () => ({ server, ops });
   const dashboard = (path: string) => `${c.dashboardUrl}${path}`;
