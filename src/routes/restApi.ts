@@ -67,7 +67,7 @@ export function restApiRoutes(d: Deps): Router {
       const repos = res.locals.repos as TenantRepos;
       const principal = res.locals.principal;
       const ops = buildOperations({
-        admin: principal.admin, access: principal.access, projects: repos.projects, collections: repos.collections,
+        admin: principal.admin, access: principal.access, projectIds: principal.projectIds, projects: repos.projects, collections: repos.collections,
         entries: repos.entries, limits: repos.limits, publicUrl: d.publicUrl, dashboardUrl: `${d.publicUrl}${d.prefix(repos.tenant)}`,
       });
       const o = ops.get(name);

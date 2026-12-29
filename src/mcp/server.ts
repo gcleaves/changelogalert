@@ -22,6 +22,8 @@ export interface McpContext {
    * drafts, never publishing (for AI agents and CI). write: everything.
    */
   access: TokenScope;
+  /** The only projects this caller reaches (a token limited to some); null: all of the tenant's. */
+  projectIds: readonly number[] | null;
   projects: ProjectRepo;
   collections: CollectionRepo;
   entries: EntryRepo;
@@ -46,6 +48,9 @@ const INSTRUCTIONS = `Changelog Alert publishes product updates ("changes") to i
 - Deleting projects, rotating keys and managing admins are only possible in the dashboard.`;
 const DRAFT_ONLY = `
 - This connection can only create and edit drafts. It can't publish, change published changes or edit projects: a person reviews and publishes the drafts in the dashboard.`;
+
+const limitedTo = (slugs: string[]) => `
+- This connection only reaches ${slugs.length ? `these projects: ${slugs.join(", ")}` : "projects that have since been deleted, so it can't do anything"}. Any others look as if they don't exist, and it can't create projects.`;
 
 /**
  * A tool's failure, reported to the model rather than as a protocol error.
@@ -147,14 +152,19 @@ export function buildOperations(c: McpContext): Map<string, Operation> {
 }
 
 function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> } {
-  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.2" }, { instructions: INSTRUCTIONS + (c.access === "draft" ? DRAFT_ONLY : "") });
+  // Every tool finds its project through these two, so a limited token can't reach past its own.
+  const reaches = (id: number) => c.projectIds === null || c.projectIds.includes(id);
+  const projects = () => c.projects.list().filter((p) => reaches(p.id));
+  const instructions = INSTRUCTIONS + (c.access === "draft" ? DRAFT_ONLY : "") + (c.projectIds ? limitedTo(projects().map((p) => p.slug)) : "");
+  const server = new McpServer({ name: "changelog-alert", title: "Changelog Alert", version: "0.1.2" }, { instructions });
   const ops = new Map<string, Operation>();
   const done = () => ({ server, ops });
   const dashboard = (path: string) => `${c.dashboardUrl}${path}`;
 
   const project = (ref: string): Project => {
     const p = /^\d{1,12}$/.test(ref) ? c.projects.byId(Number(ref)) : c.projects.bySlug(ref.trim().toLowerCase());
-    if (!p) throw new ToolError(`No project "${ref}". Call list_projects to see the projects.`, 404);
+    // The same answer for a project out of reach, so its existence doesn't show.
+    if (!p || !reaches(p.id)) throw new ToolError(`No project "${ref}". Call list_projects to see the projects.`, 404);
     return p;
   };
   const change = (p: Project, id: number): Entry => {
@@ -274,7 +284,7 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
   /* ------------------------------------------------------------- read -- */
 
   tool("list_projects", "List projects", "Lists every project (changelog) with its id, slug and number of changes.", {}, READ,
-    () => ({ projects: c.projects.list().map(projectSummary) }));
+    () => ({ projects: projects().map(projectSummary) }));
 
   tool("get_project", "Get project", "A project's widget settings (allowed origins, theme, texts, languages, custom CSS), embed details and read statistics.",
     { project: ProjectRef }, READ,
@@ -298,9 +308,11 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
 
   tool("list_collections", "List collections", "Lists collections: widgets that show several projects' changes in one list. Each has its own key; manage them in the dashboard.", {}, READ,
     () => {
-      const slugs = new Map(c.projects.list().map((p) => [p.id, p.slug]));
+      const slugs = new Map(projects().map((p) => [p.id, p.slug]));
+      // A limited token sees a collection only when it reaches everything in it.
+      const visible = c.collections.list().filter((x) => c.projectIds === null || (x.projectIds.length > 0 && x.projectIds.every(reaches)));
       return {
-        collections: c.collections.list().map((x) => ({
+        collections: visible.map((x) => ({
           id: x.id, slug: x.slug, name: x.name, projects: x.projectIds.map((id) => slugs.get(id)).filter(Boolean),
           public_key: x.publicKey, public_page: x.publicPage ? { url: dashboard(`/changelog/${x.slug}`), rss: dashboard(`/changelog/${x.slug}/rss.xml`) } : null,
           dashboard_url: dashboard(`/collections/${x.id}`),
@@ -495,7 +507,8 @@ function build(c: McpContext): { server: McpServer; ops: Map<string, Operation> 
       return { deleted: { id: e.id, title: e.title }, project: p.slug };
     });
 
-  tool("create_project", "Create project", "Creates a project (a separate changelog with its own widget). Add allowed origins with update_project before embedding it.",
+  // A new project would be out of a limited token's reach.
+  if (c.projectIds === null) tool("create_project", "Create project", "Creates a project (a separate changelog with its own widget). Add allowed origins with update_project before embedding it.",
     { name: z.string().max(80), slug: z.string().max(48).describe("2–48 lowercase letters, digits or hyphens; used to refer to the project.") },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     (a) => {

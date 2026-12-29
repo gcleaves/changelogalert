@@ -13,6 +13,8 @@ export interface McpPrincipal {
   admin: Admin;
   /** What the caller may do: an API token's scope; sign-ins act fully as the admin. */
   access: TokenScope;
+  /** The only projects they reach, for a token limited to some; null: all of the tenant's. */
+  projectIds: readonly number[] | null;
   /** For logs: "token 12", "keycloak" or the tenant's provider label. */
   via: string;
 }
@@ -89,7 +91,7 @@ export function createMcpAuth(d: Deps) {
     const t = d.apiTokens.resolve(token, at.repos.tenant.id);
     const admin = t && at.repos.admins.byId(t.admin_id);
     if (!t || !admin || admin.disabled_at !== null) throw new McpAuthError("The API token is unknown, revoked or expired.", 401, "invalid_token");
-    return { admin, access: t.scope, via: `token ${t.id}` };
+    return { admin, access: t.scope, projectIds: t.projectIds, via: `token ${t.id}` };
   }
 
   async function fromKeycloak(token: string, at: McpTenant): Promise<McpPrincipal> {
@@ -127,7 +129,7 @@ export function createMcpAuth(d: Deps) {
       throw new McpAuthError("The access token is not meant for this server.", 401, "invalid_token");
     }
     try {
-      return { admin: provisionOidcAdmin(at.repos.admins, identity, at.repos.limits), access: "write", via: "keycloak" };
+      return { admin: provisionOidcAdmin(at.repos.admins, identity, at.repos.limits), access: "write", projectIds: null, via: "keycloak" };
     } catch (err) {
       // A disabled admin, or an email that can't be linked.
       if (err instanceof OidcLoginError) throw new McpAuthError(err.message, 403, "insufficient_scope");
@@ -251,7 +253,7 @@ export function createMcpAuth(d: Deps) {
     }
     try {
       // The tenant's membership rules, as at sign-in (a disabled admin is refused here too).
-      return { admin: admitMember(at.repos.admins, p.settings, hit.identity, hit.claimOk, at.repos.limits), access: "write", via: p.settings.label };
+      return { admin: admitMember(at.repos.admins, p.settings, hit.identity, hit.claimOk, at.repos.limits), access: "write", projectIds: null, via: p.settings.label };
     } catch (err) {
       if (err instanceof OidcLoginError) throw new McpAuthError(err.message, 403, "insufficient_scope");
       throw err;

@@ -20,6 +20,8 @@ Each token has one of three levels of access:
 | Drafts only | Also create drafts and edit drafts. Can't publish, edit what's published or scheduled, delete, or change projects. For AI agents and CI jobs that draft updates for a person to review |
 | Read & write | Everything below, including publishing. For the deploy job that publishes a release |
 
+A token can also be limited to some projects when you create it. The others then answer **404**, as if they didn't exist, and `GET /projects` leaves them out.
+
 Tokens expire after 30, 90 or 365 days and stop working when their admin is disabled or removed. Sign-ins with Keycloak or another provider work on the MCP endpoint only; the REST API takes API tokens. Requests from browsers (with an `Origin` header) are refused.
 
 ## Routes
@@ -28,7 +30,7 @@ Tokens expire after 30, 90 or 365 days and stop working when their admin is disa
 
 | Method and path | Access | What it does |
 | --- | --- | --- |
-| `GET /projects` | read | Every project |
+| `GET /projects` | read | Every project the token can use |
 | `GET /projects/:project` | read | A project's settings, languages and statistics |
 | `GET /projects/:project/changes` | read | Its changes, newest first. Query: `status` (`draft`, `scheduled`, `published`), `external_ref`, `release`, `limit` (1–200, default 50) |
 | `POST /projects/:project/changes` | drafts | Creates a change (fields below). **201** when created; **200** with `already_existed: true` and the existing change when one already has the same `external_ref` |
