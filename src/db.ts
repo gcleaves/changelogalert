@@ -362,6 +362,18 @@ const MIGRATIONS: Migration[] = [
   CREATE UNIQUE INDEX entries_external_ref ON entries(project_id, external_ref) WHERE external_ref IS NOT NULL;
   CREATE INDEX entries_release ON entries(project_id, release) WHERE release IS NOT NULL;
   `,
+  // 15: API tokens can be limited to some of the tenant's projects. The flag
+  // is kept apart from the list, so a token whose projects are all deleted
+  // reaches nothing rather than everything.
+  `
+  ALTER TABLE api_tokens ADD COLUMN limited INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE api_token_projects (
+    token_id   INTEGER NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    PRIMARY KEY (token_id, project_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX api_token_projects_project ON api_token_projects(project_id);
+  `,
 ];
 
 /** The schema version this code migrates databases to. */

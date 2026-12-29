@@ -1236,7 +1236,8 @@ export function adminRoutes(d: Deps): Router {
   });
 
   const mcpOptions = (res: Response, admin: Admin, extra: Partial<pages.McpAccountOptions> = {}): pages.McpAccountOptions => ({
-    url: `${d.publicUrl}${tp("/mcp")}`, apiTokens: d.mcp.apiTokens, oauth: d.mcp.oauth && method(res).kind === "server" ? providerLabel(res) ?? null : d.signIn.mcpProvider(R(res).tenant)?.settings.label ?? null, tokens: d.apiTokens.listFor(admin.id), ...extra,
+    url: `${d.publicUrl}${tp("/mcp")}`, apiTokens: d.mcp.apiTokens, oauth: d.mcp.oauth && method(res).kind === "server" ? providerLabel(res) ?? null : d.signIn.mcpProvider(R(res).tenant)?.settings.label ?? null, tokens: d.apiTokens.listFor(admin.id),
+    projects: R(res).projects.list(), ...extra,
   });
   const accountPage = (req: Request, res: Response, o: { errors?: string[]; mcp?: Partial<pages.McpAccountOptions>; status?: number } = {}) =>
     render(req, res, "Account", pages.accountPage({
@@ -1257,12 +1258,20 @@ export function adminRoutes(d: Deps): Router {
     const scope: TokenScope = asked === "read" || asked === "draft" ? asked : "write";
     const days = Number(str(req.body.days));
     if (!(TOKEN_LIFETIMES_DAYS as readonly number[]).includes(days)) errors.push("Choose when the token expires.");
+    // Only this tenant's projects. Contradicting choices are refused rather than guessed: guessing wrong would reach too much.
+    const own = new Set(R(res).projects.list().map((p) => p.id));
+    const ticked = [...new Set(([] as unknown[]).concat(req.body.projects ?? []).map((v) => Number(v)))].filter((id) => own.has(id));
+    const reach = str(req.body.project_access) || "all";
+    if (reach !== "all" && reach !== "some") errors.push("Choose which projects the token can use.");
+    if (reach === "some" && !ticked.length) errors.push("Tick at least one project, or choose all projects.");
+    if (reach === "all" && ticked.length) errors.push("You ticked projects but chose all projects. Choose one or the other.");
+    const projectIds = reach === "all" ? null : ticked;
     if (d.apiTokens.countFor(admin.id) >= MAX_TOKENS_PER_ADMIN) errors.push(`You can have at most ${MAX_TOKENS_PER_ADMIN} tokens. Revoke one first.`);
-    if (errors.length) return accountPage(req, res, { mcp: { tokenErrors: errors }, status: 400 });
-    const { id, token } = d.apiTokens.create(admin.id, name, scope, days);
-    audit(req, res, "token.created", { token: id, name, scope, days });
+    if (errors.length) return accountPage(req, res, { mcp: { tokenErrors: errors, tokenValues: { name, scope, days, projectIds: reach === "all" && !ticked.length ? null : ticked } }, status: 400 });
+    const { id, token } = d.apiTokens.create(admin.id, name, scope, days, { projectIds });
+    audit(req, res, "token.created", { token: id, name, scope, days, ...(projectIds ? { projects: projectIds } : {}) });
     // Shown once, in this response only: never in a URL or a redirect.
-    accountPage(req, res, { mcp: { newToken: { name, token, scope } }, status: 201 });
+    accountPage(req, res, { mcp: { newToken: { name, token, scope, projectIds } }, status: 201 });
   });
 
   r.post("/account/tokens/:tid/delete", requireRecentSignIn("account"), (req, res) => {

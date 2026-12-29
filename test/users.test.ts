@@ -167,7 +167,7 @@ test("users: after a password change, the page says API tokens still work and re
   };
 
   // No tokens, or only expired ones: nothing to say.
-  t.repos.apiTokens.create(me, "long gone", "read", 30, Date.now() - 31 * 86_400_000);
+  t.repos.apiTokens.create(me, "long gone", "read", 30, { now: Date.now() - 31 * 86_400_000 });
   let page = await change(PASSWORD, NEW_PASSWORD, csrf);
   assert.match(page.text, /Password changed/);
   assert.doesNotMatch(page.text, /still work/);

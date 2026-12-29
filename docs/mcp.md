@@ -23,6 +23,10 @@ The endpoint is part of the server: nothing extra to run or deploy.
 
 Deleting projects, rotating keys, seeing the identity secret and managing admins are deliberately left out: they stay in the dashboard.
 
+### Access to some projects only
+
+An API token can be limited to some projects when you create it (**Projects → Only some**). It then works as if the others didn't exist: `list_projects` leaves them out, and using one's id or slug answers that there's no such project. `list_collections` shows only collections made up entirely of its projects, and `create_project` isn't offered. If all its projects are deleted, the token reaches nothing. Give one to an agent or CI job that works on a single product. A token's projects can't be changed later: create a new one and revoke the old one. Sign-ins with a provider reach every project.
+
 ### Drafts-only access, for agents
 
 An API token with **Drafts only** access is offered the read tools plus `create_change` and `update_change`, and those only write drafts: `publish` and `publish_at` are refused, and published or scheduled changes can't be edited. Publishing, deleting and project settings aren't offered at all, and the server's instructions tell the assistant so. Give one to an AI agent that fixes issues or builds features: it drafts each change as it goes, with the pull request as `external_ref`, and a person publishes. Sign-ins with Keycloak or the tenant's provider act fully as the admin.
@@ -35,7 +39,7 @@ Everything an assistant writes goes through the same checks as the dashboard: Ma
 
 - **The server's Keycloak (OAuth).** For the default tenant while it signs in with the server's Keycloak. The client sends you to Keycloak, and access follows your Keycloak role: remove the role and the assistant is locked out at its next token refresh (5 minutes with Keycloak's defaults). Best for claude.ai and Claude Desktop connectors. Needs one more Keycloak client; see below.
 - **The tenant's own provider (OAuth).** For a tenant that signs in with its own Google, Keycloak or other OpenID Connect provider, once a tenant admin lists the assistant's client under **Admins → Sign-in settings → AI assistants (MCP)**. Access follows the tenant's membership rules, as for the dashboard. See [Tenants with their own provider](#tenants-with-their-own-provider). Microsoft Entra tenants use API tokens for now.
-- **API tokens.** Create one under **Account → AI assistants (MCP)** in the dashboard and send it as `Authorization: Bearer <token>`. Simplest for Claude Code, scripts and CI. Tokens are read only, drafts only (see below) or read & write, expire after 30, 90 or 365 days, and are stored only as a hash. A token keeps working until it expires or is revoked, even if your Keycloak role is removed; removing the admin in the dashboard revokes all their tokens. Set `API_TOKENS=false` to turn tokens off.
+- **API tokens.** Create one under **Account → AI assistants (MCP)** in the dashboard and send it as `Authorization: Bearer <token>`. Simplest for Claude Code, scripts and CI. Tokens are read only, drafts only (see above) or read & write, for all projects or [only some](#access-to-some-projects-only), expire after 30, 90 or 365 days, and are stored only as a hash. A token keeps working until it expires or is revoked, even if your Keycloak role is removed; removing the admin in the dashboard revokes all their tokens. Set `API_TOKENS=false` to turn tokens off.
 
 ### Claude Code with an API token
 

@@ -189,6 +189,8 @@ a.button.primary:hover { color: #fff; }
 .token-new { border: 1px solid color-mix(in srgb, var(--ok) 35%, var(--border)); background: color-mix(in srgb, var(--ok) 8%, var(--card)); border-radius: 8px; padding: 12px; }
 .token-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .token-form label { flex: 1 1 160px; }
+.token-projects { flex: 1 1 100%; }
+.token-form:has(option[value="all"]:checked) .token-projects:not(:has(input:checked)) { display: none; }
 #mcp h3 { margin: 8px 0 0; }
 
 /* The dashboard's own "What's new" (badge variant of the widget) */

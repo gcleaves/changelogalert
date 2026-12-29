@@ -1096,8 +1096,12 @@ export interface McpAccountOptions {
   oauth: string | null;
   tokens: ApiToken[];
   /** Just created: the one time its value is shown. */
-  newToken?: { name: string; token: string; scope: TokenScope };
+  newToken?: { name: string; token: string; scope: TokenScope; projectIds: readonly number[] | null };
   tokenErrors?: string[];
+  /** The form as submitted, to fill it in again after an error. */
+  tokenValues?: { name: string; scope: TokenScope; days: number; projectIds: readonly number[] | null };
+  /** The tenant's projects, which a token can be limited to. */
+  projects: Project[];
 }
 
 export function accountPage(o: { me: Admin; csrf: string; errors?: string[]; passwordLogin: boolean; providerLabel?: string; mcp: McpAccountOptions; /** They just changed their password. */ passwordChanged?: boolean }): SafeHtml {
@@ -1144,7 +1148,12 @@ function tokensStillWork(tokens: ApiToken[], csrf: string, now = Date.now()): Sa
 
 function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {
   const scopeLabel = (s: TokenScope) => (s === "write" ? "Read & write" : s === "draft" ? "Drafts only" : "Read only");
+  const names = new Map(m.projects.map((p) => [p.id, p.name]));
+  const projectNames = (ids: readonly number[]) => ids.map((id) => names.get(id)).filter(Boolean).join(", ");
   const n = m.newToken;
+  const v = m.tokenValues ?? { name: "", scope: "write", days: 90, projectIds: null };
+  const picked = new Set(v.projectIds ?? []);
+  const selected = (on: boolean) => (on ? trustedHtml("selected") : "");
   return html`<section class="card stack" id="mcp">
   <h2>AI assistants (MCP)</h2>
   <p class="muted">Claude and other MCP clients can list, write and publish changes, and edit project settings, through this server's MCP endpoint. They act as you. Deleting projects, rotating keys and managing admins stay in the dashboard.</p>
@@ -1153,9 +1162,9 @@ function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {
   ${m.oauth ? html`<p class="muted">In Claude, add a custom connector with this URL and sign in with ${m.oauth} when asked. Your access follows your ${m.oauth} account.</p>` : ""}
   ${!m.apiTokens ? html`<p class="muted">API tokens are turned off on this server.</p>` : html`
   <h3>API tokens</h3>
-  <p class="muted">For Claude Code, scripts, CI and the <a href="https://github.com/gcleaves/changelogalert/blob/main/docs/api.md">REST API</a>. <strong>Drafts only</strong> suits AI agents and CI: they can write and edit drafts but can't publish, change what's live or edit projects, so a person reviews each update first. A token keeps working until it expires or you revoke it${m.oauth ? `, even if you lose access at ${m.oauth}` : ""}; removing an admin revokes their tokens.</p>
+  <p class="muted">For Claude Code, scripts, CI and the <a href="https://github.com/gcleaves/changelogalert/blob/main/docs/api.md">REST API</a>. <strong>Drafts only</strong> suits AI agents and CI: they can write and edit drafts but can't publish, change what's live or edit projects, so a person reviews each update first. A token can also be limited to some projects; the others stay out of its reach. A token keeps working until it expires or you revoke it${m.oauth ? `, even if you lose access at ${m.oauth}` : ""}; removing an admin revokes their tokens.</p>
   ${n ? html`<div class="token-new stack" role="status">
-    <strong>Token "${n.name}" created (${scopeLabel(n.scope).toLowerCase()}). Copy it now: it won't be shown again.</strong>
+    <strong>Token "${n.name}" created (${scopeLabel(n.scope).toLowerCase()}${n.projectIds ? `, only for ${projectNames(n.projectIds)}` : ""}). Copy it now: it won't be shown again.</strong>
     <div class="snippet-head"><span class="muted">Token</span><button type="button" data-copy="#new-token">Copy</button></div>
     <pre><code id="new-token">${n.token}</code></pre>
     <div class="snippet-head"><span class="muted">Add it to Claude Code</span><button type="button" data-copy="#new-token-cmd">Copy</button></div>
@@ -1167,7 +1176,7 @@ function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {
     <thead><tr><th>Name</th><th>Access</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
     <tbody>${m.tokens.map((t) => html`<tr>
       <td>${t.name}<br><span class="muted mono">${t.prefix}…</span></td>
-      <td>${scopeLabel(t.scope)}</td>
+      <td>${scopeLabel(t.scope)}<br><span class="muted small">${t.projectIds === null ? "All projects" : t.projectIds.length ? `Only ${projectNames(t.projectIds)}` : "No projects: the ones it could use were deleted"}</span></td>
       <td>${isoTime(t.created_at)}</td>
       <td>${isoTime(t.last_used_at)}</td>
       <td>${isoTime(t.expires_at)}</td>
@@ -1177,9 +1186,16 @@ function mcpSection(m: McpAccountOptions, csrf: string): SafeHtml {
   ${errorList(m.tokenErrors)}
   <form method="post" action="${tp(`/account/tokens`)}" class="token-form">
     ${csrfField(csrf)}
-    <label>Name <input name="name" required maxlength="60" placeholder="Claude Code on my laptop" autocomplete="off"></label>
-    <label>Access <select name="scope"><option value="write">Read &amp; write</option><option value="draft">Drafts only</option><option value="read">Read only</option></select></label>
-    <label>Expires after <select name="days">${TOKEN_LIFETIMES_DAYS.map((d) => html`<option value="${d}" ${d === 90 ? trustedHtml("selected") : ""}>${d} days</option>`)}</select></label>
+    <label>Name <input name="name" required maxlength="60" placeholder="Claude Code on my laptop" autocomplete="off" value="${v.name}"></label>
+    <label>Access <select name="scope"><option value="write" ${selected(v.scope === "write")}>Read &amp; write</option><option value="draft" ${selected(v.scope === "draft")}>Drafts only</option><option value="read" ${selected(v.scope === "read")}>Read only</option></select></label>
+    <label>Expires after <select name="days">${TOKEN_LIFETIMES_DAYS.map((d) => html`<option value="${d}" ${selected(d === v.days)}>${d} days</option>`)}</select></label>
+    ${m.projects.length ? html`<label>Projects <select name="project_access"><option value="all" ${selected(v.projectIds === null)}>All, including new ones</option><option value="some" ${selected(v.projectIds !== null)}>Only some</option></select></label>
+    <fieldset class="token-projects">
+      <legend>Projects it can use</legend>
+      <div class="check-list">${m.projects.map((p) => html`
+        <label class="check"><input type="checkbox" name="projects" value="${p.id}" ${picked.has(p.id) ? trustedHtml("checked") : ""}><span>${p.name} <small class="muted mono">${p.slug}</small></span></label>`)}
+      </div>
+    </fieldset>` : ""}
     <button type="submit" class="primary">Create token</button>
   </form>`}
 </section>`;
